@@ -93,10 +93,14 @@ sudo chown -R modelisation:modelisation /opt/modelisation-app
 
 ### 4.2 Installer les dépendances et compiler le frontend
 
+> Le projet ne contient pas de fichier `package-lock.json` : utilisez **`npm install --include=dev`** (et non `npm ci`) afin d'installer `vite`, `tsx` et toutes les dépendances requises.
+
 ```bash
 sudo -u modelisation bash -c '
+  set -e
   cd /opt/modelisation-app
-  npm ci
+  npm install --include=dev
+  ./node_modules/.bin/vite --version
   npm run build
 '
 ```
@@ -144,7 +148,7 @@ User=modelisation
 Group=modelisation
 WorkingDirectory=/opt/modelisation-app
 EnvironmentFile=/opt/modelisation-app/.env
-ExecStart=/usr/bin/npx tsx server.ts
+ExecStart=/opt/modelisation-app/node_modules/.bin/tsx server.ts
 Restart=always
 RestartSec=3
 NoNewPrivileges=true
@@ -318,9 +322,10 @@ Activez également un **Snapshot schedule** quotidien sur le disque de la VM dan
 
 ```bash
 sudo -u modelisation bash -c '
+  set -e
   cd /opt/modelisation-app
   git pull
-  npm ci
+  npm install --include=dev
   npm run build
 '
 sudo restorecon -Rv /opt/modelisation-app
