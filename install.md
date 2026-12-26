@@ -246,7 +246,7 @@ curl -fsS https://votre-app.ngrok-free.app/api/auth/status
 
 ---
 
-## 7. Sécurité réseau (`firewalld` + SELinux)
+## 7. Sécurité réseau (`firewalld` + SELinux + CrowdSec)
 
 Sur AlmaLinux 10, conservez **SELinux en mode `Enforcing`** et vérifiez que `firewalld` n'autorise que **SSH** (aucun port 80, 443 ou 3000 ouvert en entrée grâce à ngrok) :
 
@@ -258,7 +258,28 @@ sudo firewall-cmd --list-all
 getenforce
 ```
 
-*(Optionnel : installez `fail2ban` via EPEL si SSH est exposé publiquement plutôt que via GCP IAP : `sudo dnf install -y epel-release && sudo dnf install -y fail2ban && sudo systemctl enable --now fail2ban`.)*
+### Installer CrowdSec et le bouncer nftables (remplace fail2ban)
+
+CrowdSec analyse automatiquement les journaux système/SSH et bloque les IP malveillantes au niveau du pare-feu (`nftables`, natif avec `firewalld` sur AlmaLinux 10) :
+
+```bash
+# 1. Ajouter le dépôt officiel CrowdSec (RPM)
+curl -s https://install.crowdsec.net | sudo sh
+
+# 2. Installer l'agent CrowdSec et le bouncer nftables
+sudo dnf install -y crowdsec crowdsec-firewall-bouncer-nftables
+
+# 3. Installer les collections Linux / SSH et activer les services
+sudo cscli collections install crowdsecurity/linux crowdsecurity/sshd
+sudo systemctl enable --now crowdsec crowdsec-firewall-bouncer
+
+# 4. Vérifier le fonctionnement et les décisions actives
+sudo cscli metrics
+sudo cscli bouncers list
+sudo cscli decisions list
+```
+
+*(Optionnel : vous pouvez aussi rattacher l'instance à votre console CrowdSec via `sudo cscli console enroll <VOTRE_CLE_ENROLL>`.)*
 
 ---
 
