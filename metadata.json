@@ -1,0 +1,6 @@
+{
+  "name": "modelisation-app",
+  "description": "Gestionnaire moderne de répertoires HTML et CSS avec navigation index.html, archivage et restauration de versions dans le répertoire parent, authentification 2FA Google Authenticator et stack de déploiement Go, Vue.js, Docker, CrowdSec et Let's Encrypt.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
