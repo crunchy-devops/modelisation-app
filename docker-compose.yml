@@ -1,0 +1,58 @@
+services:
+  modelisation-app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: modelisation-app
+    restart: unless-stopped
+    environment:
+      - NODE_ENV=production
+      - PORT=3000
+      - APP_URL=https://${NGROK_DOMAIN}
+      - SESSION_SECRET=${SESSION_SECRET}
+      - ADMIN_EMAIL=${ADMIN_EMAIL:-}
+      - ADMIN_PASSWORD=${ADMIN_PASSWORD:-}
+    ports:
+      # Écoute uniquement en local sur la VM (exposé en HTTPS exclusivement via ngrok)
+      - "127.0.0.1:3000:3000"
+    volumes:
+      # Persiste current/.git, .auth/whitelist.json, .db/comments.sqlite3 et .db/backups/
+      # Le suffixe :Z applique le contexte SELinux requis sur AlmaLinux 10
+      - ./workspace:/app/workspace:Z
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "node",
+          "-e",
+          "fetch('http://127.0.0.1:3000/api/auth/status').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"
+        ]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s
+    networks:
+      - modelisation-net
+
+  ngrok:
+    image: ngrok/ngrok:latest
+    container_name: modelisation-ngrok
+    restart: unless-stopped
+    depends_on:
+      modelisation-app:
+        condition: service_healthy
+    environment:
+      - NGROK_AUTHTOKEN=${NGROK_AUTHTOKEN}
+    command:
+      - "http"
+      - "--url=${NGROK_DOMAIN}"
+      - "http://modelisation-app:3000"
+    ports:
+      # Interface d'inspection ngrok accessible uniquement en local sur la VM
+      - "127.0.0.1:4040:4040"
+    networks:
+      - modelisation-net
+
+networks:
+  modelisation-net:
+    driver: bridge

@@ -1,8 +1,8 @@
-# Guide d'installation sur une VM GCP AlmaLinux 10 avec ngrok (HTTPS)
+# Guide d'installation sur une VM GCP AlmaLinux 10 avec Docker Compose, ngrok (HTTPS) et CrowdSec
 
-Ce guide explique comment dimensionner, créer et déployer **modelisation-app** (navigateur multi-panneaux, import jusqu'à 5 000 fichiers, historique Git local, liste blanche 48 h et base SQLite3 de commentaires avec sauvegardes quotidiennes) sur une instance **AlmaLinux 10** sur **Google Compute Engine (GCP)** en passant par **ngrok** pour la connectivité et le HTTPS.
+Ce guide explique comment dimensionner, créer et déployer **modelisation-app** (navigateur multi-panneaux, import jusqu'à 5 000 fichiers, historique Git local, liste blanche 48 h et base SQLite3 de commentaires avec sauvegardes quotidiennes) sur une VM **AlmaLinux 10** dans **Google Compute Engine (GCP)** à l'aide de **`docker-compose.yml`** (application + tunnel HTTPS **ngrok**) et **CrowdSec**.
 
-> **Avantages avec ngrok :** aucun port entrant HTTP/HTTPS (80/443) à ouvrir sur le pare-feu GCP, aucune IP publique statique à réserver, et aucun reverse proxy local à maintenir — ngrok ouvre un tunnel sortant chiffré vers `127.0.0.1:3000` avec certificat HTTPS automatique.
+> **Avantages :** aucun port entrant HTTP/HTTPS (80/443/3000) à ouvrir sur le pare-feu GCP, aucune IP publique statique à réserver, aucune installation manuelle de Node.js sur l'hôte — tout tourne dans des conteneurs isolés avec persistance sur `./workspace`.
 
 ---
 
@@ -10,12 +10,12 @@ Ce guide explique comment dimensionner, créer et déployer **modelisation-app**
 
 | Profil d'usage | Type de machine GCP | vCPU | RAM | Disque (`pd-balanced`) | Coût estimé (Europe) |
 | --- | --- | --- | --- | --- | --- |
-| **Test / Petite équipe** (< 15 utilisateurs, imports < 1 000 fichiers) | `e2-small` (+ 2 Go swap) | 2 partagés | 2 Go | 20 Go | ~14 – 18 €/mois |
-| **Recommandé (Production standard)** (15 – 50 utilisateurs, imports jusqu'à 5 000 fichiers, Git + SQLite3) | **`e2-medium`** | **2 partagés** | **4 Go** | **40 Go** | **~28 – 35 €/mois** |
+| **Test / Petite équipe** (< 15 utilisateurs, imports < 1 000 fichiers) | `e2-small` (+ 2 Go swap) | 2 partagés | 2 Go | 25 Go | ~15 – 19 €/mois |
+| **Recommandé (Production standard)** (15 – 50 utilisateurs, imports jusqu'à 5 000 fichiers, Docker + Git + SQLite3 + CrowdSec) | **`e2-medium`** | **2 partagés** | **4 Go** | **40 Go** | **~28 – 35 €/mois** |
 | **Confort / Intensif** (imports massifs fréquents, gros historique Git) | `e2-standard-2` | 2 dédiés | 8 Go | 50 à 100 Go | ~55 – 65 €/mois |
 
 - **Choix conseillé : `e2-medium` (2 vCPU, 4 Go RAM, disque `pd-balanced` de 40 Go, AlmaLinux 10)**.
-- Les 4 Go de RAM assurent un `vite build` rapide et des imports volumineux sans saturation mémoire ; les 40 Go couvrent `workspace/modelisation/current/`, le dépôt `.git`, la base SQLite3 et les **30 jours de sauvegardes quotidiennes**.
+- Les 4 Go de RAM assurent un `docker compose build` fluide et des imports volumineux sans saturation mémoire ; les 40 Go couvrent les images Docker, `workspace/modelisation/current/.git`, la base SQLite3 et les **30 jours de sauvegardes quotidiennes**.
 
 ---
 
@@ -24,7 +24,7 @@ Ce guide explique comment dimensionner, créer et déployer **modelisation-app**
 Depuis votre poste (avec `gcloud`) ou **Cloud Shell** :
 
 ```bash
-# Optionnel : vérifier le nom exact de la famille d'image AlmaLinux 10 disponible
+# Optionnel : vérifier la famille d'image AlmaLinux 10 disponible
 gcloud compute images list --project=almalinux-cloud --filter="name~almalinux-10"
 
 # Création de la VM (aucun port entrant 80/443 requis grâce à ngrok)
@@ -39,7 +39,7 @@ gcloud compute instances create modelisation-vm \
 
 ---
 
-## 3. Préparation d'AlmaLinux 10 (Node.js 22, Git, outils système)
+## 3. Préparation d'AlmaLinux 10 (Docker Engine & Docker Compose)
 
 Connectez-vous en SSH à la VM :
 
@@ -47,32 +47,30 @@ Connectez-vous en SSH à la VM :
 gcloud compute ssh modelisation-vm --zone=europe-west9-a
 ```
 
-Mettez à jour le système et installez **Node.js 22** (inclus nativement dans AppStream sur AlmaLinux 10, nécessaire pour le module natif `node:sqlite`), `git`, `rsync`, `tar` et `cronie` :
+Installez **Docker Engine** et le plugin **Docker Compose** (ainsi que `git`, `rsync`, `cronie` et `openssl`) :
 
 ```bash
 sudo dnf update -y
-sudo dnf install -y nodejs npm git curl rsync tar openssl cronie
+sudo dnf install -y dnf-plugins-core git curl rsync openssl cronie
 
-# Vérifier les versions (Node >= 22.13 requis pour node:sqlite)
-node -v
-npm -v
-git --version
+# Dépôt officiel Docker CE (compatible RHEL / AlmaLinux)
+sudo dnf config-manager --add-repo https://download.docker.com/linux/centos/docker-ce.repo
+sudo dnf install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
 
-# Activer crond pour les sauvegardes planifiées
-sudo systemctl enable --now crond
-```
+# Activer Docker et crond au démarrage
+sudo systemctl enable --now docker crond
 
-Créez un utilisateur système dédié et le dossier applicatif :
+# Autoriser votre utilisateur courant à exécuter docker (reconnectez-vous SSH si nécessaire)
+sudo usermod -aG docker "$USER"
 
-```bash
-sudo useradd --system --create-home --shell /bin/bash modelisation
-sudo mkdir -p /opt/modelisation-app
-sudo chown -R modelisation:modelisation /opt/modelisation-app
+# Vérifier les versions
+docker --version
+docker compose version
 ```
 
 ---
 
-## 4. Déploiement de l'application
+## 4. Déploiement avec `docker-compose.yml`
 
 ### 4.1 Transférer le code source sur la VM
 
@@ -86,173 +84,76 @@ gcloud compute scp --recurse --zone=europe-west9-a \
 Puis sur la VM :
 
 ```bash
+sudo mkdir -p /opt/modelisation-app
 sudo rsync -av --exclude node_modules --exclude dist /tmp/modelisation-src/ /opt/modelisation-app/
 sudo rm -rf /tmp/modelisation-src
-sudo chown -R modelisation:modelisation /opt/modelisation-app
+sudo chown -R "$USER:$USER" /opt/modelisation-app
+cd /opt/modelisation-app
 ```
 
-### 4.2 Installer les dépendances et compiler le frontend
+### 4.2 Préparer le répertoire persistant `workspace`
 
-> Le projet ne contient pas de fichier `package-lock.json` : utilisez **`npm install --include=dev`** (et non `npm ci`) afin d'installer `vite`, `tsx` et toutes les dépendances requises.
+Le conteneur exécute l'application sous l'utilisateur non-privilégié `node` (UID/GID `1000`). Créez le dossier `workspace` avec les bons droits afin que Git, la liste blanche et SQLite3 puissent écrire sans erreur :
 
 ```bash
-sudo -u modelisation bash -c '
-  set -e
-  cd /opt/modelisation-app
-  npm install --include=dev
-  ./node_modules/.bin/vite --version
-  npm run build
-'
+mkdir -p /opt/modelisation-app/workspace
+sudo chown -R 1000:1000 /opt/modelisation-app/workspace
 ```
 
-### 4.3 Configurer `.env`
+### 4.3 Créer le fichier `.env`
 
-Récupérez votre domaine statique ngrok (tableau de bord ngrok -> **Domains**, ex. `votre-app.ngrok-free.app`), puis créez `/opt/modelisation-app/.env` :
+Récupérez votre **Authtoken** et votre **Static Domain** depuis https://dashboard.ngrok.com (section **Domains**, ex. `votre-app.ngrok-free.app`), puis générez `/opt/modelisation-app/.env` :
 
 ```bash
 SESSION_KEY=$(openssl rand -hex 32)
 
-sudo tee /opt/modelisation-app/.env > /dev/null <<EOF
-NODE_ENV=production
-PORT=3000
-APP_URL=https://votre-app.ngrok-free.app
+cat <<EOF > /opt/modelisation-app/.env
 SESSION_SECRET=${SESSION_KEY}
 ADMIN_EMAIL=votre-email-admin@domaine.fr
 ADMIN_PASSWORD=CHANGEZ_CE_MOT_DE_PASSE_FORT
+NGROK_AUTHTOKEN=COLLEZ_VOTRE_NGROK_AUTHTOKEN_ICI
+NGROK_DOMAIN=votre-app.ngrok-free.app
 EOF
 
-sudo chown modelisation:modelisation /opt/modelisation-app/.env
-sudo chmod 600 /opt/modelisation-app/.env
+chmod 600 /opt/modelisation-app/.env
 ```
 
 > **Note :**
 > - `ADMIN_EMAIL` reste strictement côté serveur et n'est jamais visible des autres utilisateurs.
 > - Si `ADMIN_PASSWORD` est laissé vide, vous pouvez définir le mot de passe administrateur directement depuis l'interface au premier lancement.
 
----
-
-## 5. Service `systemd` pour l'application
-
-Créez `/etc/systemd/system/modelisation-app.service` :
+### 4.4 Lancer les conteneurs (`modelisation-app` + `ngrok`)
 
 ```bash
-sudo tee /etc/systemd/system/modelisation-app.service > /dev/null <<'EOF'
-[Unit]
-Description=modelisation-app (Express + React + Git + SQLite3)
-After=network-online.target
-Wants=network-online.target
-
-[Service]
-Type=simple
-User=modelisation
-Group=modelisation
-WorkingDirectory=/opt/modelisation-app
-EnvironmentFile=/opt/modelisation-app/.env
-ExecStart=/opt/modelisation-app/node_modules/.bin/tsx server.ts
-Restart=always
-RestartSec=3
-NoNewPrivileges=true
-PrivateTmp=true
-ProtectSystem=strict
-ReadWritePaths=/opt/modelisation-app/workspace
-
-[Install]
-WantedBy=multi-user.target
-EOF
-
-# Rétablir les contextes SELinux par précaution
-sudo restorecon -Rv /opt/modelisation-app
-
-sudo systemctl daemon-reload
-sudo systemctl enable --now modelisation-app
-sudo systemctl status modelisation-app
+cd /opt/modelisation-app
+docker compose up -d --build
 ```
 
-Vérifiez que l'application répond en local et que la base SQLite3 + la sauvegarde quotidienne sont prêtes :
+Le fichier `docker-compose.yml` démarre automatiquement :
+1. **`modelisation-app`** (Node.js 22 + Express + React buildé + Git + SQLite3, écoutant uniquement sur `127.0.0.1:3000`, volume `./workspace:/app/workspace:Z` compatible SELinux),
+2. **`ngrok`** (attend que le healthcheck de `modelisation-app` passe au vert, puis ouvre le tunnel HTTPS permanent sur `https://${NGROK_DOMAIN}`).
+
+### 4.5 Vérifier le démarrage
 
 ```bash
+# État des conteneurs (healthy / running)
+docker compose ps
+
+# Vérification locale
 curl -s http://127.0.0.1:3000/api/auth/status
 echo ""
 curl -s http://127.0.0.1:3000/api/comments/backups
+echo ""
+
+# Vérification HTTPS publique via ngrok
+curl -fsS "https://$(grep '^NGROK_DOMAIN=' .env | cut -d= -f2)/api/auth/status"
 ```
 
 ---
 
-## 6. Installation et configuration de ngrok (HTTPS permanent)
+## 5. Sécurité réseau (`firewalld` + SELinux + CrowdSec)
 
-### 6.1 Installer le binaire officiel ngrok v3
-
-```bash
-curl -fsSL https://bin.equinox.io/c/bNyj1mQVY4c/ngrok-v3-stable-linux-amd64.tgz -o /tmp/ngrok.tgz
-sudo tar -xzf /tmp/ngrok.tgz -C /usr/local/bin
-sudo chmod 755 /usr/local/bin/ngrok
-rm -f /tmp/ngrok.tgz
-
-# Contexte SELinux exécutable pour systemd sur AlmaLinux 10
-sudo restorecon -v /usr/local/bin/ngrok
-ngrok version
-```
-
-### 6.2 Créer la configuration `/etc/ngrok/ngrok.yml`
-
-Récupérez votre **Authtoken** et votre **Static Domain** depuis https://dashboard.ngrok.com :
-
-```bash
-sudo mkdir -p /etc/ngrok
-
-sudo tee /etc/ngrok/ngrok.yml > /dev/null <<'EOF'
-version: "2"
-authtoken: COLLEZ_VOTRE_NGROK_AUTHTOKEN_ICI
-tunnels:
-  modelisation:
-    proto: http
-    addr: 127.0.0.1:3000
-    domain: votre-app.ngrok-free.app
-EOF
-
-sudo chown root:modelisation /etc/ngrok/ngrok.yml
-sudo chmod 640 /etc/ngrok/ngrok.yml
-sudo restorecon -Rv /etc/ngrok
-```
-
-### 6.3 Lancer ngrok en service `systemd` permanent
-
-```bash
-sudo tee /etc/systemd/system/ngrok-modelisation.service > /dev/null <<'EOF'
-[Unit]
-Description=Tunnel HTTPS ngrok pour modelisation-app
-After=network-online.target modelisation-app.service
-Wants=network-online.target
-
-[Service]
-Type=simple
-User=modelisation
-Group=modelisation
-ExecStart=/usr/local/bin/ngrok start --config /etc/ngrok/ngrok.yml modelisation
-Restart=always
-RestartSec=5
-NoNewPrivileges=true
-
-[Install]
-WantedBy=multi-user.target
-EOF
-
-sudo systemctl daemon-reload
-sudo systemctl enable --now ngrok-modelisation
-sudo systemctl status ngrok-modelisation
-```
-
-Vérifiez l'accès HTTPS public :
-
-```bash
-curl -fsS https://votre-app.ngrok-free.app/api/auth/status
-```
-
----
-
-## 7. Sécurité réseau (`firewalld` + SELinux + CrowdSec)
-
-Sur AlmaLinux 10, conservez **SELinux en mode `Enforcing`** et vérifiez que `firewalld` n'autorise que **SSH** (aucun port 80, 443 ou 3000 ouvert en entrée grâce à ngrok) :
+Sur AlmaLinux 10, conservez **SELinux en mode `Enforcing`** (géré automatiquement par le drapeau `:Z` dans `docker-compose.yml`) et vérifiez que `firewalld` n'autorise que **SSH** (aucun port 80, 443 ou 3000 ouvert en entrée grâce à ngrok) :
 
 ```bash
 sudo systemctl enable --now firewalld
@@ -262,9 +163,9 @@ sudo firewall-cmd --list-all
 getenforce
 ```
 
-### Installer CrowdSec et le bouncer nftables (remplace fail2ban)
+### Installer CrowdSec et le bouncer nftables
 
-CrowdSec analyse automatiquement les journaux système/SSH et bloque les IP malveillantes au niveau du pare-feu (`nftables`, natif avec `firewalld` sur AlmaLinux 10) :
+CrowdSec analyse automatiquement les journaux système/SSH de la VM et bloque les IP malveillantes au niveau du pare-feu (`nftables`, natif avec `firewalld` sur AlmaLinux 10) :
 
 ```bash
 # 1. Ajouter le dépôt officiel CrowdSec (RPM)
@@ -283,15 +184,15 @@ sudo cscli bouncers list
 sudo cscli decisions list
 ```
 
-*(Optionnel : vous pouvez aussi rattacher l'instance à votre console CrowdSec via `sudo cscli console enroll <VOTRE_CLE_ENROLL>`.)*
+*(Optionnel : rattachez l'instance à votre console CrowdSec via `sudo cscli console enroll <VOTRE_CLE_ENROLL>`.)*
 
 ---
 
-## 8. Données persistantes et sauvegardes hors-VM (recommandé)
+## 6. Données persistantes et sauvegardes hors-VM (recommandé)
 
-Toutes les données applicatives sont centralisées dans `/opt/modelisation-app/workspace/` :
+Toutes les données applicatives sont montées sur l'hôte dans `/opt/modelisation-app/workspace/` et survivent aux redémarrages et reconstructions Docker :
 
-| Chemin | Contenu |
+| Chemin sur l'hôte | Contenu |
 | --- | --- |
 | `workspace/modelisation/current/` | Fichiers HTML/CSS/JS/PNG/SWF actifs + dépôt `.git` (historique des versions & `git diff`) |
 | `workspace/.auth/whitelist.json` | Compte administrateur et liste blanche hachée (mots de passe 48 h) |
@@ -316,25 +217,22 @@ Activez également un **Snapshot schedule** quotidien sur le disque de la VM dan
 
 ---
 
-## 9. Mise à jour et journaux
-
-### Mettre à jour l'application
+## 7. Exploitation, mise à jour et journaux
 
 ```bash
-sudo -u modelisation bash -c '
-  set -e
-  cd /opt/modelisation-app
-  git pull
-  npm install --include=dev
-  npm run build
-'
-sudo restorecon -Rv /opt/modelisation-app
-sudo systemctl restart modelisation-app
-```
+cd /opt/modelisation-app
 
-### Consulter les journaux
+# Suivre les journaux en temps réel
+docker compose logs -f
 
-```bash
-sudo journalctl -u modelisation-app -f
-sudo journalctl -u ngrok-modelisation -f
+# Suivre uniquement l'application ou uniquement ngrok
+docker compose logs -f modelisation-app
+docker compose logs -f ngrok
+
+# Mettre à jour et reconstruire après modification du code
+git pull
+docker compose up -d --build
+
+# Arrêter les services
+docker compose down
 ```
