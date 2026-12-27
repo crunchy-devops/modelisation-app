@@ -63,6 +63,14 @@ function encodePathSegments(relPath: string): string {
     .join('/');
 }
 
+function buildAuthHeaders(token: string): Record<string, string> {
+  if (!token) return {};
+  return {
+    Authorization: `Bearer ${token}`,
+    'X-Session-Token': token,
+  };
+}
+
 export default function App() {
   const [activeView, setActiveView] = useState<ActiveView>('preview');
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
@@ -80,6 +88,7 @@ export default function App() {
   const [authModalOpen, setAuthModalOpen] = useState(false);
   const [sessionDetailsOpen, setSessionDetailsOpen] = useState(false);
   const [checkingAuth, setCheckingAuth] = useState(true);
+  const [sessionError, setSessionError] = useState('');
 
   // Directory, comments & editor state
   const [files, setFiles] = useState<WorkspaceFileSummary[]>([]);
@@ -119,19 +128,36 @@ export default function App() {
   }, []);
 
   const authHeaders = useCallback((): Record<string, string> => {
-    return bearerToken ? { Authorization: `Bearer ${bearerToken}` } : {};
+    return buildAuthHeaders(bearerTokenRef.current || bearerToken);
   }, [bearerToken]);
 
   const fetchAuthStatus = useCallback(async (tokenOverride?: string) => {
     const token = tokenOverride !== undefined ? tokenOverride : bearerTokenRef.current;
     try {
       const res = await tracedFetch('/api/auth/status', {
-        headers: token ? { Authorization: `Bearer ${token}` } : {},
+        cache: 'no-store',
+        headers: buildAuthHeaders(token),
       });
       if (res.ok) {
-        const data = (await res.json()) as AuthStatus;
+        const data = (await res.json()) as AuthStatus & { authError?: string };
         if (!token && bearerTokenRef.current) {
           return;
+        }
+        if (token && !data.authenticated) {
+          const reason = data.authError || 'header_or_session_rejected';
+          logClientErrorTrace(
+            'CONNECTION_DOWN',
+            `Session rejected by /api/auth/status after login (${reason})`,
+            new Error(reason),
+            { reason }
+          );
+          bearerTokenRef.current = '';
+          setBearerToken('');
+          setSessionError(
+            `La session ouverte n’a pas été validée par le serveur (${reason}). Vérifiez SESSION_SECRET ou la transmission des en-têtes proxy.`
+          );
+        } else if (data.authenticated) {
+          setSessionError('');
         }
         setAuthStatus(data);
       }
@@ -145,13 +171,14 @@ export default function App() {
 
   const fetchFiles = useCallback(
     async (tokenOverride?: string) => {
-      const token = tokenOverride !== undefined ? tokenOverride : bearerToken;
+      const token = tokenOverride !== undefined ? tokenOverride : bearerTokenRef.current || bearerToken;
       if (!token) {
         setFiles([]);
         return;
       }
       const res = await tracedFetch('/api/files', {
-        headers: { Authorization: `Bearer ${token}` },
+        cache: 'no-store',
+        headers: buildAuthHeaders(token),
       });
       if (res.ok) {
         const data = await res.json();
@@ -163,13 +190,14 @@ export default function App() {
 
   const fetchWhitelist = useCallback(
     async (tokenOverride?: string) => {
-      const token = tokenOverride !== undefined ? tokenOverride : bearerToken;
+      const token = tokenOverride !== undefined ? tokenOverride : bearerTokenRef.current || bearerToken;
       if (!token) {
         setWhitelistEntries([]);
         return;
       }
       const res = await fetch('/api/auth/whitelist', {
-        headers: { Authorization: `Bearer ${token}` },
+        cache: 'no-store',
+        headers: buildAuthHeaders(token),
       });
       if (res.ok) {
         const data = await res.json();
@@ -183,13 +211,14 @@ export default function App() {
 
   const fetchArchives = useCallback(
     async (tokenOverride?: string) => {
-      const token = tokenOverride !== undefined ? tokenOverride : bearerToken;
+      const token = tokenOverride !== undefined ? tokenOverride : bearerTokenRef.current || bearerToken;
       if (!token) {
         setArchives([]);
         return;
       }
       const res = await fetch('/api/archives', {
-        headers: { Authorization: `Bearer ${token}` },
+        cache: 'no-store',
+        headers: buildAuthHeaders(token),
       });
       if (res.ok) {
         const data = await res.json();
@@ -202,13 +231,14 @@ export default function App() {
 
   const fetchStack = useCallback(
     async (tokenOverride?: string) => {
-      const token = tokenOverride !== undefined ? tokenOverride : bearerToken;
+      const token = tokenOverride !== undefined ? tokenOverride : bearerTokenRef.current || bearerToken;
       if (!token) {
         setStackFiles([]);
         return;
       }
       const res = await fetch('/api/stack', {
-        headers: { Authorization: `Bearer ${token}` },
+        cache: 'no-store',
+        headers: buildAuthHeaders(token),
       });
       if (res.ok) {
         const data = await res.json();
@@ -222,7 +252,8 @@ export default function App() {
 
   const fetchCommentsData = useCallback(
     async (options?: { tokenOverride?: string; includeDeletedOverride?: boolean }) => {
-      const token = options?.tokenOverride !== undefined ? options.tokenOverride : bearerToken;
+      const token =
+        options?.tokenOverride !== undefined ? options.tokenOverride : bearerTokenRef.current || bearerToken;
       if (!token) {
         setComments([]);
         setCommentUsers([]);
@@ -235,11 +266,11 @@ export default function App() {
           : includeDeletedComments;
       setLoadingComments(true);
       try {
-        const headers: Record<string, string> = { Authorization: `Bearer ${token}` };
+        const headers = buildAuthHeaders(token);
         const [commentsRes, usersRes, backupsRes] = await Promise.all([
-          fetch(`/api/comments${includeDel ? '?includeDeleted=1' : ''}`, { headers }),
-          fetch('/api/comments/users', { headers }),
-          fetch('/api/comments/backups', { headers }),
+          fetch(`/api/comments${includeDel ? '?includeDeleted=1' : ''}`, { cache: 'no-store', headers }),
+          fetch('/api/comments/users', { cache: 'no-store', headers }),
+          fetch('/api/comments/backups', { cache: 'no-store', headers }),
         ]);
         if (commentsRes.ok) {
           const data = await commentsRes.json();
@@ -262,10 +293,11 @@ export default function App() {
 
   const loadFileContent = useCallback(
     async (filename: string, tokenOverride?: string) => {
-      const token = tokenOverride !== undefined ? tokenOverride : bearerToken;
+      const token = tokenOverride !== undefined ? tokenOverride : bearerTokenRef.current || bearerToken;
       if (!token) return;
       const res = await fetch(`/api/files/${encodePathSegments(filename)}`, {
-        headers: { Authorization: `Bearer ${token}` },
+        cache: 'no-store',
+        headers: buildAuthHeaders(token),
       });
       if (!res.ok) return;
       const data = await res.json();
@@ -688,12 +720,13 @@ export default function App() {
         return false;
       }
       if (data.token) {
+        bearerTokenRef.current = data.token;
         setBearerToken(data.token);
       }
       if (Array.isArray(data.entries)) {
         setWhitelistEntries(data.entries);
       }
-      await fetchAuthStatus(data.token || bearerToken);
+      await fetchAuthStatus(data.token || bearerTokenRef.current);
       showNotice(`Compte administrateur mis à jour dans la liste blanche SQLite3 (${data.entry?.email || email}).`);
       return true;
     } catch (err) {
@@ -833,6 +866,7 @@ export default function App() {
     });
     bearerTokenRef.current = '';
     setBearerToken('');
+    setSessionError('');
     setAuthStatus((prev) => ({
       ...prev,
       authenticated: false,
@@ -865,6 +899,7 @@ export default function App() {
   ) => {
     bearerTokenRef.current = token;
     setBearerToken(token);
+    setSessionError('');
     setAuthStatus((prev) => ({
       ...prev,
       configured: true,
@@ -931,6 +966,7 @@ export default function App() {
       <LoginGateScreen
         authStatus={authStatus}
         checkingAuth={checkingAuth}
+        sessionError={sessionError}
         onAuthenticated={handleAuthenticated}
       />
     );

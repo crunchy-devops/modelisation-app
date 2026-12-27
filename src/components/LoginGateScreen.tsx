@@ -6,6 +6,7 @@ import { tracedFetch } from '../utils/errorTrace';
 interface LoginGateScreenProps {
   authStatus: AuthStatus;
   checkingAuth: boolean;
+  sessionError?: string;
   onAuthenticated: (
     token: string,
     email: string,
@@ -54,6 +55,7 @@ function VisualParadigmLogo() {
 export function LoginGateScreen({
   authStatus,
   checkingAuth,
+  sessionError,
   onAuthenticated,
 }: LoginGateScreenProps) {
   const [email, setEmail] = useState('');
@@ -119,12 +121,12 @@ export function LoginGateScreen({
 
         {!checkingAuth && (
           <>
-            {error && (
+            {(error || sessionError) && (
               <div
                 className="mt-4 rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs text-red-700"
                 role="alert"
               >
-                {error}
+                {error || sessionError}
               </div>
             )}
 

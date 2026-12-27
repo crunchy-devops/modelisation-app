@@ -96,11 +96,30 @@ const LEGACY_ADMIN_FILE = path.join(AUTH_DIR, 'admin.json');
 
 const EMAIL_RE = /^[^\s@\r\n]+@[^\s@\r\n]+\.[^\s@\r\n]+$/;
 
-// Ephemeral fallback if SESSION_SECRET is unset (kept strictly in memory)
-const SIGNING_KEY =
-  process.env.SESSION_SECRET && process.env.SESSION_SECRET.length >= 32
-    ? process.env.SESSION_SECRET
-    : crypto.randomBytes(32).toString('hex');
+const SIGNING_KEY_FILE = path.join(AUTH_DIR, '.signing-key');
+
+function loadOrCreateSigningKey(): string {
+  if (process.env.SESSION_SECRET && process.env.SESSION_SECRET.length >= 32) {
+    return process.env.SESSION_SECRET;
+  }
+  try {
+    ensureAuthDir();
+    if (fs.existsSync(SIGNING_KEY_FILE)) {
+      const stored = fs.readFileSync(SIGNING_KEY_FILE, 'utf8').trim();
+      if (stored.length >= 32) {
+        return stored;
+      }
+    }
+    const generated = crypto.randomBytes(32).toString('hex');
+    fs.writeFileSync(SIGNING_KEY_FILE, generated, { encoding: 'utf8', mode: 0o600 });
+    return generated;
+  } catch {
+    return crypto.randomBytes(32).toString('hex');
+  }
+}
+
+// Stable HMAC-SHA256 signing key (uses SESSION_SECRET if >= 32 chars, else persisted in workspace/.auth/.signing-key)
+const SIGNING_KEY = loadOrCreateSigningKey();
 
 // In-memory cache of revoked nonces (also persisted in SQLite3 auth_sessions.revoked_at)
 const revokedNonces = new Set<string>();
@@ -534,22 +553,44 @@ function signAndPersistSession(
   };
 }
 
-export function verifySessionToken(token: string | undefined): VerifiedSession | null {
-  if (!token || !token.includes('.')) return null;
+export type SessionVerifyFailureReason =
+  | 'missing'
+  | 'malformed'
+  | 'signature_mismatch'
+  | 'expired'
+  | 'revoked'
+  | 'account_missing'
+  | 'password_version_mismatch'
+  | 'password_expired'
+  | 'internal_error';
+
+export function verifySessionTokenWithReason(token: string | undefined): {
+  session: VerifiedSession | null;
+  reason?: SessionVerifyFailureReason;
+} {
+  if (!token) return { session: null, reason: 'missing' };
+  if (!token.includes('.')) return { session: null, reason: 'malformed' };
   const parts = token.split('.');
-  if (parts.length !== 2) return null;
+  if (parts.length !== 2) return { session: null, reason: 'malformed' };
   const [encoded, sig] = parts;
   const expectedSig = crypto.createHmac('sha256', SIGNING_KEY).update(encoded).digest('base64url');
   const sigBuf = Buffer.from(sig, 'utf8');
   const expectedBuf = Buffer.from(expectedSig, 'utf8');
   if (sigBuf.length !== expectedBuf.length || !crypto.timingSafeEqual(sigBuf, expectedBuf)) {
-    return null;
+    return { session: null, reason: 'signature_mismatch' };
   }
 
   try {
     const payload = JSON.parse(Buffer.from(encoded, 'base64url').toString('utf8')) as Partial<SessionPayload>;
-    if (!payload.email || !payload.exp || !payload.nonce || payload.exp < Date.now()) return null;
-    if (revokedNonces.has(payload.nonce)) return null;
+    if (!payload.email || !payload.exp || !payload.nonce) {
+      return { session: null, reason: 'malformed' };
+    }
+    if (payload.exp < Date.now()) {
+      return { session: null, reason: 'expired' };
+    }
+    if (revokedNonces.has(payload.nonce)) {
+      return { session: null, reason: 'revoked' };
+    }
 
     // Live check against SQLite3 auth_sessions for persistent logout revocation
     const db = getSqliteDb();
@@ -558,15 +599,15 @@ export function verifySessionToken(token: string | undefined): VerifiedSession |
       .get(hashNonce(payload.nonce)) as unknown as RawSessionRow | undefined;
     if (sessionRow?.revoked_at) {
       revokedNonces.add(payload.nonce);
-      return null;
+      return { session: null, reason: 'revoked' };
     }
 
     // Live check against SQLite3 auth_accounts so removals and password resets revoke sessions immediately
     const entry = findAccountByEmail(payload.email);
-    if (!entry) return null;
-    if (entry.passwordVersion !== payload.pv) return null;
+    if (!entry) return { session: null, reason: 'account_missing' };
+    if (entry.passwordVersion !== payload.pv) return { session: null, reason: 'password_version_mismatch' };
     if (entry.passwordExpiresAt && Date.parse(entry.passwordExpiresAt) <= Date.now()) {
-      return null;
+      return { session: null, reason: 'password_expired' };
     }
 
     const fullPayload: SessionPayload = {
@@ -580,16 +621,22 @@ export function verifySessionToken(token: string | undefined): VerifiedSession |
     };
 
     return {
-      ...fullPayload,
-      passwordExpiresAt: entry.passwordExpiresAt,
-      sessionInfo: buildPublicSessionInfo(fullPayload, entry, entry.loginCount <= 1),
+      session: {
+        ...fullPayload,
+        passwordExpiresAt: entry.passwordExpiresAt,
+        sessionInfo: buildPublicSessionInfo(fullPayload, entry, entry.loginCount <= 1),
+      },
     };
   } catch (err) {
     if (isSqliteError(err)) {
       logErrorTrace('SQLITE_ERROR', 'SQLite3 failure while verifying session token', err);
     }
-    return null;
+    return { session: null, reason: 'internal_error' };
   }
+}
+
+export function verifySessionToken(token: string | undefined): VerifiedSession | null {
+  return verifySessionTokenWithReason(token).session;
 }
 
 export function revokeSessionToken(token: string | undefined): void {

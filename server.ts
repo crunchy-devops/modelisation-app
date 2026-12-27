@@ -15,6 +15,7 @@ import {
   updateAdminWhitelistAccount,
   upsertWhitelistMember,
   verifySessionToken,
+  verifySessionTokenWithReason,
 } from './server/auth.ts';
 import {
   createComment,
@@ -59,8 +60,15 @@ interface AuthenticatedRequest extends Request {
 
 function extractBearerToken(req: Request): string | undefined {
   const header = req.headers.authorization;
-  if (!header || !header.startsWith('Bearer ')) return undefined;
-  return header.slice(7).trim();
+  if (typeof header === 'string') {
+    const match = header.match(/^Bearer\s+(.+)$/i);
+    if (match?.[1]) return match[1].trim();
+  }
+  const fallbackHeader = req.headers['x-session-token'];
+  if (typeof fallbackHeader === 'string' && fallbackHeader.trim()) {
+    return fallbackHeader.trim();
+  }
+  return undefined;
 }
 
 function requireWhitelistAuth(req: AuthenticatedRequest, res: Response, next: NextFunction): void {
@@ -162,8 +170,13 @@ async function startServer(): Promise<void> {
   app.set('trust proxy', 1);
   app.use(express.json({ limit: '150mb' }));
 
-  // Trace dropped connections, slow/stalled API requests, and unexpected 5xx SQLite failures
+  // Disable caching on all API routes & trace dropped connections / stalled requests
   app.use('/api', (req: Request, res: Response, next: NextFunction) => {
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+    res.setHeader('Pragma', 'no-cache');
+    res.setHeader('Expires', '0');
+    res.setHeader('Vary', 'Authorization, X-Session-Token');
+
     const startedAt = Date.now();
     const safePath = req.path;
 
@@ -220,7 +233,10 @@ async function startServer(): Promise<void> {
     try {
       const summary = getAuthConfigSummary();
       const token = extractBearerToken(req);
-      const session = verifySessionToken(token);
+      const { session, reason } = verifySessionTokenWithReason(token);
+      if (token && !session) {
+        console.warn(`[auth] /api/auth/status rejected presented session token (reason=${reason || 'unknown'})`);
+      }
       res.json({
         configured: summary.configured,
         authenticated: Boolean(session),
@@ -229,6 +245,7 @@ async function startServer(): Promise<void> {
         passwordExpiresAt: session?.passwordExpiresAt ?? null,
         whitelistCount: session?.role === 'admin' ? summary.whitelistCount : 0,
         session: session?.sessionInfo ?? null,
+        ...(token && !session ? { authError: reason || 'invalid_session' } : {}),
       });
     } catch (err) {
       logErrorTrace(
@@ -249,11 +266,13 @@ async function startServer(): Promise<void> {
         return;
       }
       const result = setupAdminAccount(email, password);
+      const summary = getAuthConfigSummary();
       res.status(201).json({
         authenticated: true,
         email: result.email,
         role: result.role,
         passwordExpiresAt: result.passwordExpiresAt,
+        whitelistCount: summary.whitelistCount,
         token: result.token,
         session: result.session,
       });
@@ -270,11 +289,13 @@ async function startServer(): Promise<void> {
         return;
       }
       const result = loginWithWhitelist(email, password);
+      const summary = getAuthConfigSummary();
       res.json({
         authenticated: true,
         email: result.email,
         role: result.role,
         passwordExpiresAt: result.passwordExpiresAt,
+        whitelistCount: result.role === 'admin' ? summary.whitelistCount : 0,
         token: result.token,
         session: result.session,
       });

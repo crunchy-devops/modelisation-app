@@ -1302,6 +1302,7 @@ export function MultiPaneBrowser({
                 key={`single-${activeTab.id}-${reloadKeys.main}`}
                 src={iframeSrcs.main}
                 title={`Navigateur : ${liveMainPath}`}
+                sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-downloads"
                 onLoad={() => handleIframeLoad('main', mainIframeRef.current)}
                 className="h-full w-full bg-white"
               />
@@ -1364,6 +1365,7 @@ export function MultiPaneBrowser({
                       key={`nav-${reloadKeys.nav}`}
                       src={iframeSrcs.nav}
                       title="Panneau Navigateur"
+                      sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-downloads"
                       onLoad={() => handleIframeLoad('nav', navIframeRef.current)}
                       className="h-full w-full flex-1 bg-white"
                     />
@@ -1411,6 +1413,7 @@ export function MultiPaneBrowser({
                   key={`menu-${reloadKeys.menu}`}
                   src={iframeSrcs.menu}
                   title="Panneau Menu"
+                  sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-downloads"
                   onLoad={() => handleIframeLoad('menu', menuIframeRef.current)}
                   className="h-full w-full flex-1 bg-white"
                 />
@@ -1459,6 +1462,7 @@ export function MultiPaneBrowser({
                 key={`main-${reloadKeys.main}`}
                 src={iframeSrcs.main}
                 title="Panneau Contenu principal"
+                sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-downloads"
                 onLoad={() => handleIframeLoad('main', mainIframeRef.current)}
                 className="h-full w-full flex-1 bg-white"
               />
