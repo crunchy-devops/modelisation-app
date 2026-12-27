@@ -118,8 +118,17 @@ function hashNonce(nonce: string): string {
   return crypto.createHash('sha256').update(nonce).digest('hex');
 }
 
+function getEnvAdminEmail(): string {
+  const raw = process.env.ADMIN_EMAIL?.trim() || process.env.admin_email?.trim() || '';
+  return raw ? normalizeEmail(raw) : '';
+}
+
+function getEnvAdminPassword(): string {
+  return process.env.ADMIN_PASSWORD?.trim() || process.env.admin_password?.trim() || '';
+}
+
 export function getConfiguredAdminEmail(): string {
-  return normalizeEmail(process.env.ADMIN_EMAIL || DEFAULT_ADMIN_EMAIL);
+  return getEnvAdminEmail() || DEFAULT_ADMIN_EMAIL;
 }
 
 export function isValidEmail(email: string): boolean {
@@ -355,17 +364,17 @@ function findAdminAccount(): WhitelistRecord | null {
 }
 
 export function syncAdminFromEnv(): { synced: boolean; source: 'env' | 'sqlite' | 'none' } {
-  const envEmailRaw = process.env.ADMIN_EMAIL?.trim();
-  const envPassword = process.env.ADMIN_PASSWORD?.trim();
+  const envEmail = getEnvAdminEmail();
+  const envPassword = getEnvAdminPassword();
   const existingAdmin = findAdminAccount();
 
   if (!envPassword) {
     return { synced: false, source: existingAdmin ? 'sqlite' : 'none' };
   }
 
-  const targetEmail = envEmailRaw ? normalizeEmail(envEmailRaw) : getConfiguredAdminEmail();
+  const targetEmail = envEmail || getConfiguredAdminEmail();
   if (!isValidEmail(targetEmail)) {
-    console.warn('[auth] ADMIN_EMAIL in .env is not a valid email address; skipping .env admin sync.');
+    console.warn('[auth] ADMIN_EMAIL/admin_email in .env is not a valid email address; skipping .env admin sync.');
     return { synced: false, source: existingAdmin ? 'sqlite' : 'none' };
   }
 
@@ -665,10 +674,10 @@ export function loginWithWhitelist(
   session: PublicSessionInfo;
 } {
   const cleanEmail = normalizeEmail(email);
-  const envAdminPass = process.env.ADMIN_PASSWORD?.trim();
+  const envAdminPass = getEnvAdminPassword();
   let entry = findAccountByEmail(cleanEmail);
 
-  // First connection bootstrap when ADMIN_PASSWORD is supplied via environment variables
+  // First connection bootstrap when ADMIN_PASSWORD/admin_password is supplied via environment variables
   if (!entry && !findAdminAccount() && cleanEmail === getConfiguredAdminEmail() && envAdminPass) {
     const providedBuf = Buffer.from(password, 'utf8');
     const expectedBuf = Buffer.from(envAdminPass, 'utf8');
@@ -685,15 +694,7 @@ export function loginWithWhitelist(
     throw new Error('Adresse e-mail absente de la liste blanche ou mot de passe invalide.');
   }
 
-  let passwordValid = false;
-  if (entry.role === 'admin' && envAdminPass) {
-    const providedBuf = Buffer.from(password, 'utf8');
-    const expectedBuf = Buffer.from(envAdminPass, 'utf8');
-    passwordValid =
-      providedBuf.length === expectedBuf.length && crypto.timingSafeEqual(providedBuf, expectedBuf);
-  } else {
-    passwordValid = verifyScryptPassword(password, entry.passwordSalt, entry.passwordHash);
-  }
+  const passwordValid = verifyScryptPassword(password, entry.passwordSalt, entry.passwordHash);
 
   if (!passwordValid) {
     throw new Error('Adresse e-mail absente de la liste blanche ou mot de passe invalide.');
@@ -741,7 +742,6 @@ export function listWhitelistEntries(): PublicWhitelistEntry[] {
   const accounts = loadAllAccounts();
   const now = Date.now();
   return accounts
-    .filter((entry) => entry.role !== 'admin')
     .map((entry) => ({
       email: entry.email,
       role: entry.role,
@@ -750,7 +750,98 @@ export function listWhitelistEntries(): PublicWhitelistEntry[] {
       isExpired: entry.passwordExpiresAt ? Date.parse(entry.passwordExpiresAt) <= now : false,
       createdAt: entry.createdAt,
     }))
-    .sort((a, b) => a.email.localeCompare(b.email));
+    .sort((a, b) => {
+      if (a.role === 'admin' && b.role !== 'admin') return -1;
+      if (a.role !== 'admin' && b.role === 'admin') return 1;
+      return a.email.localeCompare(b.email);
+    });
+}
+
+export function updateAdminWhitelistAccount(params: {
+  email?: string;
+  password?: string;
+}): {
+  entry: PublicWhitelistEntry;
+  entries: PublicWhitelistEntry[];
+  token: string;
+  session: PublicSessionInfo;
+} {
+  const existingAdmin = findAdminAccount();
+  if (!existingAdmin) {
+    throw new Error('Compte administrateur non initialisé.');
+  }
+
+  const nextEmail =
+    typeof params.email === 'string' && params.email.trim()
+      ? normalizeEmail(params.email)
+      : existingAdmin.email;
+  if (!isValidEmail(nextEmail)) {
+    throw new Error('Adresse e-mail administrateur invalide.');
+  }
+
+  const conflicting = findAccountByEmail(nextEmail);
+  if (conflicting && conflicting.role !== 'admin') {
+    throw new Error('Cette adresse e-mail appartient déjà à un utilisateur temporaire 48h.');
+  }
+
+  const providedPassword = typeof params.password === 'string' ? params.password.trim() : '';
+  if (providedPassword.length > 0 && providedPassword.length < 8) {
+    throw new Error('Le mot de passe administrateur doit contenir au moins 8 caractères.');
+  }
+
+  const nowIso = new Date().toISOString();
+  const { salt, hash } =
+    providedPassword.length >= 8
+      ? hashPassword(providedPassword)
+      : { salt: existingAdmin.passwordSalt, hash: existingAdmin.passwordHash };
+
+  const updatedAdmin: WhitelistRecord = {
+    ...existingAdmin,
+    email: nextEmail,
+    passwordSalt: salt,
+    passwordHash: hash,
+    passwordIssuedAt: providedPassword.length >= 8 ? nowIso : existingAdmin.passwordIssuedAt,
+    passwordExpiresAt: null,
+    passwordVersion: existingAdmin.passwordVersion + 1,
+  };
+
+  const db = getSqliteDb();
+  if (nextEmail !== existingAdmin.email) {
+    db.prepare(`DELETE FROM auth_accounts WHERE role = 'admin'`).run();
+    upsertAccountInSqlite(updatedAdmin);
+  } else {
+    db.prepare(
+      `UPDATE auth_accounts
+       SET password_salt = ?,
+           password_hash = ?,
+           password_issued_at = ?,
+           password_version = ?
+       WHERE email = ? AND role = 'admin'`
+    ).run(
+      updatedAdmin.passwordSalt,
+      updatedAdmin.passwordHash,
+      updatedAdmin.passwordIssuedAt,
+      updatedAdmin.passwordVersion,
+      updatedAdmin.email
+    );
+  }
+
+  syncLegacyJsonSnapshot(loadAllAccounts());
+  const { token, sessionInfo } = signAndPersistSession(updatedAdmin, false);
+
+  return {
+    entry: {
+      email: updatedAdmin.email,
+      role: updatedAdmin.role,
+      passwordIssuedAt: updatedAdmin.passwordIssuedAt,
+      passwordExpiresAt: null,
+      isExpired: false,
+      createdAt: updatedAdmin.createdAt,
+    },
+    entries: listWhitelistEntries(),
+    token,
+    session: sessionInfo,
+  };
 }
 
 export function upsertWhitelistMember(params: {

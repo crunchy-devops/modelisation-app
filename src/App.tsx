@@ -658,6 +658,39 @@ export default function App() {
     return data as { entry: WhitelistEntry; issuedPassword: string };
   };
 
+  const handleUpdateAdminWhitelist = async (
+    email: string,
+    password?: string
+  ): Promise<boolean> => {
+    try {
+      const res = await tracedFetch('/api/auth/whitelist/admin', {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          ...authHeaders(),
+        },
+        body: JSON.stringify({ email, password }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        showNotice(data.error || 'Impossible de mettre à jour le compte administrateur.', 'error');
+        return false;
+      }
+      if (data.token) {
+        setBearerToken(data.token);
+      }
+      if (Array.isArray(data.entries)) {
+        setWhitelistEntries(data.entries);
+      }
+      await fetchAuthStatus(data.token || bearerToken);
+      showNotice(`Compte administrateur mis à jour dans la liste blanche SQLite3 (${data.entry?.email || email}).`);
+      return true;
+    } catch (err) {
+      showNotice(err instanceof Error ? err.message : 'Erreur de mise à jour administrateur.', 'error');
+      return false;
+    }
+  };
+
   const handleRemoveWhitelist = async (email: string) => {
     const res = await fetch(`/api/auth/whitelist/${encodeURIComponent(email)}`, {
       method: 'DELETE',
@@ -1560,6 +1593,7 @@ export default function App() {
             entries={whitelistEntries}
             onRequireAuth={() => setAuthModalOpen(true)}
             onAddOrRenew={handleAddOrRenewWhitelist}
+            onUpdateAdmin={handleUpdateAdminWhitelist}
             onRemove={handleRemoveWhitelist}
           />
         ) : isAdmin ? (

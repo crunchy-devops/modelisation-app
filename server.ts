@@ -12,6 +12,7 @@ import {
   SessionPayload,
   setupAdminAccount,
   syncAdminFromEnv,
+  updateAdminWhitelistAccount,
   upsertWhitelistMember,
   verifySessionToken,
 } from './server/auth.ts';
@@ -289,6 +290,21 @@ async function startServer(): Promise<void> {
 
   app.get('/api/auth/whitelist', requireAdminAuth, (_req: AuthenticatedRequest, res: Response) => {
     res.json({ entries: listWhitelistEntries() });
+  });
+
+  app.patch('/api/auth/whitelist/admin', requireAdminAuth, (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const { email, password } = req.body as { email?: string; password?: string };
+      const result = updateAdminWhitelistAccount({
+        email: typeof email === 'string' ? email : undefined,
+        password: typeof password === 'string' ? password : undefined,
+      });
+      res.json(result);
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : 'Impossible de mettre à jour le compte administrateur.',
+      });
+    }
   });
 
   app.post('/api/auth/whitelist', requireAdminAuth, (req: AuthenticatedRequest, res: Response) => {

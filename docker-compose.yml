@@ -10,8 +10,8 @@ services:
       - PORT=3000
       - APP_URL=https://${NGROK_DOMAIN}
       - SESSION_SECRET=${SESSION_SECRET}
-      - ADMIN_EMAIL=${ADMIN_EMAIL:-}
-      - ADMIN_PASSWORD=${ADMIN_PASSWORD:-}
+      - ADMIN_EMAIL=${ADMIN_EMAIL:-${admin_email:-}}
+      - ADMIN_PASSWORD=${ADMIN_PASSWORD:-${admin_password:-}}
       - NGROK_CHECK_URL=http://ngrok:4040/api/tunnels
     expose:
       # Accessible uniquement sur le réseau interne Docker (aucun port hôte 3000 réservé)
