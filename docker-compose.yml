@@ -12,9 +12,9 @@ services:
       - SESSION_SECRET=${SESSION_SECRET}
       - ADMIN_EMAIL=${ADMIN_EMAIL:-}
       - ADMIN_PASSWORD=${ADMIN_PASSWORD:-}
-    ports:
-      # Écoute uniquement en local sur la VM (exposé en HTTPS exclusivement via ngrok)
-      - "127.0.0.1:3000:3000"
+    expose:
+      # Accessible uniquement sur le réseau interne Docker (aucun port hôte 3000 réservé)
+      - "3000"
     volumes:
       # Persiste current/.git, .auth/whitelist.json, .db/comments.sqlite3 et .db/backups/
       # Le suffixe :Z applique le contexte SELinux requis sur AlmaLinux 10
@@ -27,9 +27,9 @@ services:
           "-e",
           "fetch('http://127.0.0.1:3000/api/auth/status').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"
         ]
-      interval: 30s
+      interval: 15s
       timeout: 5s
-      retries: 3
+      retries: 5
       start_period: 15s
     networks:
       - modelisation-net
@@ -47,9 +47,6 @@ services:
       - "http"
       - "--url=${NGROK_DOMAIN}"
       - "http://modelisation-app:3000"
-    ports:
-      # Interface d'inspection ngrok accessible uniquement en local sur la VM
-      - "127.0.0.1:4040:4040"
     networks:
       - modelisation-net
 

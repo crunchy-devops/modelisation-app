@@ -130,8 +130,8 @@ docker compose up -d --build
 ```
 
 Le fichier `docker-compose.yml` démarre automatiquement :
-1. **`modelisation-app`** (Node.js 22 + Express + React buildé + Git + SQLite3, écoutant uniquement sur `127.0.0.1:3000`, volume `./workspace:/app/workspace:Z` compatible SELinux),
-2. **`ngrok`** (attend que le healthcheck de `modelisation-app` passe au vert, puis ouvre le tunnel HTTPS permanent sur `https://${NGROK_DOMAIN}`).
+1. **`modelisation-app`** (Node.js 22 + Express + React buildé + Git + SQLite3, exposé uniquement sur le réseau interne Docker `modelisation-net` — aucun port hôte `3000` n'est lié — avec volume `./workspace:/app/workspace:Z` compatible SELinux),
+2. **`ngrok`** (attend que le healthcheck interne de `modelisation-app` passe au vert, puis ouvre le tunnel HTTPS permanent vers `http://modelisation-app:3000` sur `https://${NGROK_DOMAIN}`).
 
 ### 4.5 Vérifier le démarrage
 
@@ -139,11 +139,9 @@ Le fichier `docker-compose.yml` démarre automatiquement :
 # État des conteneurs (healthy / running)
 docker compose ps
 
-# Vérification locale
-curl -s http://127.0.0.1:3000/api/auth/status
-echo ""
-curl -s http://127.0.0.1:3000/api/comments/backups
-echo ""
+# Vérification interne dans le conteneur
+docker compose exec modelisation-app node -e "fetch('http://127.0.0.1:3000/api/auth/status').then(r=>r.text()).then(console.log)"
+docker compose exec modelisation-app node -e "fetch('http://127.0.0.1:3000/api/comments/backups').then(r=>r.text()).then(console.log)"
 
 # Vérification HTTPS publique via ngrok
 curl -fsS "https://$(grep '^NGROK_DOMAIN=' .env | cut -d= -f2)/api/auth/status"
