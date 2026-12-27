@@ -36,6 +36,7 @@ export async function tracedFetch(
 
   try {
     const res = await fetch(input, {
+      credentials: init?.credentials ?? 'include',
       ...init,
       signal: init?.signal ?? controller.signal,
     });

@@ -129,7 +129,11 @@ export function ArchivesView({
           qs.set('file', params.file);
         }
         const res = await fetch(`/api/git/diff?${qs.toString()}`, {
-          headers: bearerToken ? { Authorization: `Bearer ${bearerToken}` } : {},
+          credentials: 'include',
+          cache: 'no-store',
+          headers: bearerToken
+            ? { Authorization: `Bearer ${bearerToken}`, 'X-Session-Token': bearerToken }
+            : {},
         });
         const data = await res.json();
         if (!res.ok) {
@@ -191,7 +195,11 @@ export function ArchivesView({
       const res = await fetch(
         `/api/archives/${encodeURIComponent(archive.id)}/files/${encodedFilePath}`,
         {
-          headers: bearerToken ? { Authorization: `Bearer ${bearerToken}` } : {},
+          credentials: 'include',
+          cache: 'no-store',
+          headers: bearerToken
+            ? { Authorization: `Bearer ${bearerToken}`, 'X-Session-Token': bearerToken }
+            : {},
         }
       );
       if (res.ok) {

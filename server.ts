@@ -58,6 +58,70 @@ interface AuthenticatedRequest extends Request {
   session?: SessionPayload & { passwordExpiresAt: string | null };
 }
 
+const SESSION_COOKIE_NAME = 'modelisation_session';
+const SESSION_COOKIE_MAX_AGE_SECONDS = 48 * 60 * 60;
+
+function isHttpsRequest(req: Request): boolean {
+  if (req.secure) return true;
+  const forwardedProto = String(req.headers['x-forwarded-proto'] || '')
+    .split(',')[0]
+    .trim()
+    .toLowerCase();
+  return forwardedProto === 'https';
+}
+
+function setSessionCookie(req: Request, res: Response, token: string): void {
+  const parts = [
+    `${SESSION_COOKIE_NAME}=${encodeURIComponent(token)}`,
+    'HttpOnly',
+    'Path=/',
+    `Max-Age=${SESSION_COOKIE_MAX_AGE_SECONDS}`,
+  ];
+  if (isHttpsRequest(req)) {
+    parts.push('SameSite=None', 'Secure', 'Partitioned');
+  } else {
+    parts.push('SameSite=Lax');
+  }
+  res.setHeader('Set-Cookie', parts.join('; '));
+}
+
+function clearSessionCookie(req: Request, res: Response): void {
+  const parts = [
+    `${SESSION_COOKIE_NAME}=`,
+    'HttpOnly',
+    'Path=/',
+    'Max-Age=0',
+    'Expires=Thu, 01 Jan 1970 00:00:00 GMT',
+  ];
+  if (isHttpsRequest(req)) {
+    parts.push('SameSite=None', 'Secure', 'Partitioned');
+  } else {
+    parts.push('SameSite=Lax');
+  }
+  res.setHeader('Set-Cookie', parts.join('; '));
+}
+
+function extractCookieToken(req: Request): string | undefined {
+  const cookieHeader = req.headers.cookie;
+  if (!cookieHeader) return undefined;
+  const pairs = cookieHeader.split(';');
+  for (const pair of pairs) {
+    const idx = pair.indexOf('=');
+    if (idx <= 0) continue;
+    const key = pair.slice(0, idx).trim();
+    if (key === SESSION_COOKIE_NAME) {
+      const rawVal = pair.slice(idx + 1).trim();
+      if (!rawVal) return undefined;
+      try {
+        return decodeURIComponent(rawVal);
+      } catch {
+        return rawVal;
+      }
+    }
+  }
+  return undefined;
+}
+
 function extractBearerToken(req: Request): string | undefined {
   const header = req.headers.authorization;
   if (typeof header === 'string') {
@@ -68,7 +132,7 @@ function extractBearerToken(req: Request): string | undefined {
   if (typeof fallbackHeader === 'string' && fallbackHeader.trim()) {
     return fallbackHeader.trim();
   }
-  return undefined;
+  return extractCookieToken(req);
 }
 
 function requireWhitelistAuth(req: AuthenticatedRequest, res: Response, next: NextFunction): void {
@@ -175,7 +239,7 @@ async function startServer(): Promise<void> {
     res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, private');
     res.setHeader('Pragma', 'no-cache');
     res.setHeader('Expires', '0');
-    res.setHeader('Vary', 'Authorization, X-Session-Token');
+    res.setHeader('Vary', 'Authorization, X-Session-Token, Cookie');
 
     const startedAt = Date.now();
     const safePath = req.path;
@@ -267,6 +331,7 @@ async function startServer(): Promise<void> {
       }
       const result = setupAdminAccount(email, password);
       const summary = getAuthConfigSummary();
+      setSessionCookie(req, res, result.token);
       res.status(201).json({
         authenticated: true,
         email: result.email,
@@ -290,6 +355,7 @@ async function startServer(): Promise<void> {
       }
       const result = loginWithWhitelist(email, password);
       const summary = getAuthConfigSummary();
+      setSessionCookie(req, res, result.token);
       res.json({
         authenticated: true,
         email: result.email,
@@ -306,6 +372,7 @@ async function startServer(): Promise<void> {
 
   app.post('/api/auth/logout', (req: Request, res: Response) => {
     revokeSessionToken(extractBearerToken(req));
+    clearSessionCookie(req, res);
     res.json({ ok: true });
   });
 
@@ -320,6 +387,7 @@ async function startServer(): Promise<void> {
         email: typeof email === 'string' ? email : undefined,
         password: typeof password === 'string' ? password : undefined,
       });
+      setSessionCookie(req, res, result.token);
       res.json(result);
     } catch (err) {
       res.status(400).json({

@@ -239,10 +239,9 @@ export function SessionBanner({
                 <div className="flex flex-col border-b border-slate-100 pb-1.5 sm:col-span-2">
                   <dt className="text-slate-500">Jeton & mode de protection</dt>
                   <dd className="mt-0.5 text-slate-800">
-                    Jeton <span className="font-mono">Authorization: Bearer</span> signé{' '}
-                    <span className="font-mono">HMAC-SHA256</span> côté serveur, conservé uniquement en
-                    mémoire vive de cet onglet (jamais dans <span className="font-mono">localStorage</span> ni
-                    cookie accessible aux pages HTML prévisualisées). La table SQLite3{' '}
+                    Jeton signé <span className="font-mono">HMAC-SHA256</span> côté serveur, protégé par un cookie{' '}
+                    <span className="font-mono">HttpOnly</span> (jamais dans <span className="font-mono">localStorage</span> ni
+                    accessible aux scripts des pages HTML prévisualisées). La table SQLite3{' '}
                     <span className="font-mono">auth_sessions</span> en conserve l’empreinte pour permettre une
                     révocation instantanée à la déconnexion.
                   </dd>
@@ -290,8 +289,8 @@ export function SessionBanner({
                   </>
                 )}
                 <li className="text-slate-500">
-                  Recharger complètement la page ou cliquer sur <strong>Déconnexion</strong> ferme immédiatement
-                  la session en mémoire et la révoque dans SQLite3.
+                  La session reste active lors d’un rechargement grâce au cookie <span className="font-mono">HttpOnly</span> ;
+                  cliquer sur <strong>Déconnexion</strong> ferme immédiatement la session et la révoque dans SQLite3.
                 </li>
               </ul>
             </div>

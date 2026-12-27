@@ -773,7 +773,6 @@ export function loginWithWhitelist(
     lastLoginAt: nowIso,
     loginCount: nextLoginCount,
   };
-  syncLegacyJsonSnapshot(loadAllAccounts());
 
   const { token, sessionInfo } = signAndPersistSession(entry, isFirstLogin);
   return {

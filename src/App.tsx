@@ -71,14 +71,23 @@ function buildAuthHeaders(token: string): Record<string, string> {
   };
 }
 
+function apiFetch(input: string, init?: RequestInit): Promise<Response> {
+  return fetch(input, {
+    credentials: 'include',
+    cache: 'no-store',
+    ...init,
+  });
+}
+
 export default function App() {
   const [activeView, setActiveView] = useState<ActiveView>('preview');
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
 
-  // Auth state (Bearer token kept strictly in React memory — never in localStorage)
+  // Auth state (Bearer token kept in React memory + HttpOnly session cookie on server)
   const [bearerToken, setBearerToken] = useState<string>('');
   const bearerTokenRef = useRef<string>('');
+  const isAuthenticatedRef = useRef<boolean>(false);
   const [authStatus, setAuthStatus] = useState<AuthStatus>({
     configured: false,
     authenticated: false,
@@ -131,17 +140,18 @@ export default function App() {
     return buildAuthHeaders(bearerTokenRef.current || bearerToken);
   }, [bearerToken]);
 
-  const fetchAuthStatus = useCallback(async (tokenOverride?: string) => {
+  const fetchAuthStatus = useCallback(async (tokenOverride?: string): Promise<AuthStatus | null> => {
     const token = tokenOverride !== undefined ? tokenOverride : bearerTokenRef.current;
     try {
       const res = await tracedFetch('/api/auth/status', {
         cache: 'no-store',
+        credentials: 'include',
         headers: buildAuthHeaders(token),
       });
       if (res.ok) {
         const data = (await res.json()) as AuthStatus & { authError?: string };
-        if (!token && bearerTokenRef.current) {
-          return;
+        if (!token && bearerTokenRef.current && !data.authenticated) {
+          return null;
         }
         if (token && !data.authenticated) {
           const reason = data.authError || 'header_or_session_rejected';
@@ -152,32 +162,40 @@ export default function App() {
             { reason }
           );
           bearerTokenRef.current = '';
+          isAuthenticatedRef.current = false;
           setBearerToken('');
           setSessionError(
             `La session ouverte n’a pas été validée par le serveur (${reason}). Vérifiez SESSION_SECRET ou la transmission des en-têtes proxy.`
           );
         } else if (data.authenticated) {
+          isAuthenticatedRef.current = true;
           setSessionError('');
+        } else {
+          isAuthenticatedRef.current = false;
         }
         setAuthStatus(data);
+        return data;
       }
+      return null;
     } catch (err) {
       showNotice(
         err instanceof Error ? err.message : 'Connexion au serveur indisponible.',
         'error'
       );
+      return null;
     }
   }, [showNotice]);
 
   const fetchFiles = useCallback(
-    async (tokenOverride?: string) => {
+    async (tokenOverride?: string, force = false) => {
       const token = tokenOverride !== undefined ? tokenOverride : bearerTokenRef.current || bearerToken;
-      if (!token) {
+      if (!token && !isAuthenticatedRef.current && !force) {
         setFiles([]);
         return;
       }
       const res = await tracedFetch('/api/files', {
         cache: 'no-store',
+        credentials: 'include',
         headers: buildAuthHeaders(token),
       });
       if (res.ok) {
@@ -189,14 +207,13 @@ export default function App() {
   );
 
   const fetchWhitelist = useCallback(
-    async (tokenOverride?: string) => {
+    async (tokenOverride?: string, force = false) => {
       const token = tokenOverride !== undefined ? tokenOverride : bearerTokenRef.current || bearerToken;
-      if (!token) {
+      if (!token && !isAuthenticatedRef.current && !force) {
         setWhitelistEntries([]);
         return;
       }
-      const res = await fetch('/api/auth/whitelist', {
-        cache: 'no-store',
+      const res = await apiFetch('/api/auth/whitelist', {
         headers: buildAuthHeaders(token),
       });
       if (res.ok) {
@@ -210,14 +227,13 @@ export default function App() {
   );
 
   const fetchArchives = useCallback(
-    async (tokenOverride?: string) => {
+    async (tokenOverride?: string, force = false) => {
       const token = tokenOverride !== undefined ? tokenOverride : bearerTokenRef.current || bearerToken;
-      if (!token) {
+      if (!token && !isAuthenticatedRef.current && !force) {
         setArchives([]);
         return;
       }
-      const res = await fetch('/api/archives', {
-        cache: 'no-store',
+      const res = await apiFetch('/api/archives', {
         headers: buildAuthHeaders(token),
       });
       if (res.ok) {
@@ -230,14 +246,13 @@ export default function App() {
   );
 
   const fetchStack = useCallback(
-    async (tokenOverride?: string) => {
+    async (tokenOverride?: string, force = false) => {
       const token = tokenOverride !== undefined ? tokenOverride : bearerTokenRef.current || bearerToken;
-      if (!token) {
+      if (!token && !isAuthenticatedRef.current && !force) {
         setStackFiles([]);
         return;
       }
-      const res = await fetch('/api/stack', {
-        cache: 'no-store',
+      const res = await apiFetch('/api/stack', {
         headers: buildAuthHeaders(token),
       });
       if (res.ok) {
@@ -251,10 +266,10 @@ export default function App() {
   );
 
   const fetchCommentsData = useCallback(
-    async (options?: { tokenOverride?: string; includeDeletedOverride?: boolean }) => {
+    async (options?: { tokenOverride?: string; includeDeletedOverride?: boolean; force?: boolean }) => {
       const token =
         options?.tokenOverride !== undefined ? options.tokenOverride : bearerTokenRef.current || bearerToken;
-      if (!token) {
+      if (!token && !isAuthenticatedRef.current && !options?.force) {
         setComments([]);
         setCommentUsers([]);
         setCommentsDbSummary(null);
@@ -268,9 +283,9 @@ export default function App() {
       try {
         const headers = buildAuthHeaders(token);
         const [commentsRes, usersRes, backupsRes] = await Promise.all([
-          fetch(`/api/comments${includeDel ? '?includeDeleted=1' : ''}`, { cache: 'no-store', headers }),
-          fetch('/api/comments/users', { cache: 'no-store', headers }),
-          fetch('/api/comments/backups', { cache: 'no-store', headers }),
+          apiFetch(`/api/comments${includeDel ? '?includeDeleted=1' : ''}`, { headers }),
+          apiFetch('/api/comments/users', { headers }),
+          apiFetch('/api/comments/backups', { headers }),
         ]);
         if (commentsRes.ok) {
           const data = await commentsRes.json();
@@ -292,11 +307,10 @@ export default function App() {
   );
 
   const loadFileContent = useCallback(
-    async (filename: string, tokenOverride?: string) => {
+    async (filename: string, tokenOverride?: string, force = false) => {
       const token = tokenOverride !== undefined ? tokenOverride : bearerTokenRef.current || bearerToken;
-      if (!token) return;
-      const res = await fetch(`/api/files/${encodePathSegments(filename)}`, {
-        cache: 'no-store',
+      if (!token && !isAuthenticatedRef.current && !force) return;
+      const res = await apiFetch(`/api/files/${encodePathSegments(filename)}`, {
         headers: buildAuthHeaders(token),
       });
       if (!res.ok) return;
@@ -312,7 +326,23 @@ export default function App() {
     let active = true;
     (async () => {
       try {
-        await fetchAuthStatus('');
+        const status = await fetchAuthStatus();
+        if (active && status?.authenticated) {
+          isAuthenticatedRef.current = true;
+          const tasks: Array<Promise<unknown>> = [
+            fetchFiles(undefined, true),
+            fetchArchives(undefined, true),
+            fetchCommentsData({ force: true }),
+          ];
+          if (status.role === 'admin') {
+            tasks.push(
+              fetchWhitelist(undefined, true),
+              fetchStack(undefined, true),
+              loadFileContent('index.html', undefined, true)
+            );
+          }
+          await Promise.allSettled(tasks);
+        }
       } finally {
         if (active) {
           setCheckingAuth(false);
@@ -324,7 +354,7 @@ export default function App() {
     return () => {
       active = false;
     };
-    // Initial session status check must run strictly once on mount
+    // Initial session status check (restores HttpOnly cookie session if present) runs strictly once on mount
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -432,7 +462,7 @@ export default function App() {
     }
     setSaving(true);
     try {
-      const res = await fetch(`/api/files/${encodePathSegments(selectedFile)}`, {
+      const res = await apiFetch(`/api/files/${encodePathSegments(selectedFile)}`, {
         method: 'PUT',
         headers: {
           'Content-Type': 'application/json',
@@ -463,7 +493,7 @@ export default function App() {
     if (!isAdmin) {
       throw new Error('La création de fichiers est réservée à l’administrateur.');
     }
-    const res = await fetch('/api/files', {
+    const res = await apiFetch('/api/files', {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -593,7 +623,7 @@ export default function App() {
       showNotice('La suppression de fichiers est réservée à l’administrateur.', 'error');
       return;
     }
-    const res = await fetch(`/api/files/${encodePathSegments(selectedFile)}`, {
+    const res = await apiFetch(`/api/files/${encodePathSegments(selectedFile)}`, {
       method: 'DELETE',
       headers: authHeaders(),
     });
@@ -619,7 +649,7 @@ export default function App() {
     }
     setSyncingIndex(true);
     try {
-      const res = await fetch('/api/index/sync', {
+      const res = await apiFetch('/api/index/sync', {
         method: 'POST',
         headers: authHeaders(),
       });
@@ -640,7 +670,7 @@ export default function App() {
   };
 
   const handleCreateSnapshot = async (label: string) => {
-    const res = await fetch('/api/archives', {
+    const res = await apiFetch('/api/archives', {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -658,7 +688,7 @@ export default function App() {
   };
 
   const handleRestoreArchive = async (archiveId: string) => {
-    const res = await fetch(`/api/archives/${encodeURIComponent(archiveId)}/restore`, {
+    const res = await apiFetch(`/api/archives/${encodeURIComponent(archiveId)}/restore`, {
       method: 'POST',
       headers: authHeaders(),
     });
@@ -683,7 +713,7 @@ export default function App() {
     email: string,
     password?: string
   ): Promise<{ entry: WhitelistEntry; issuedPassword: string } | null> => {
-    const res = await fetch('/api/auth/whitelist', {
+    const res = await apiFetch('/api/auth/whitelist', {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -736,7 +766,7 @@ export default function App() {
   };
 
   const handleRemoveWhitelist = async (email: string) => {
-    const res = await fetch(`/api/auth/whitelist/${encodeURIComponent(email)}`, {
+    const res = await apiFetch(`/api/auth/whitelist/${encodeURIComponent(email)}`, {
       method: 'DELETE',
       headers: authHeaders(),
     });
@@ -762,7 +792,7 @@ export default function App() {
       setAuthModalOpen(true);
       return null;
     }
-    const res = await fetch('/api/comments', {
+    const res = await apiFetch('/api/comments', {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -784,7 +814,7 @@ export default function App() {
     id: number,
     payload: { body?: string; status?: 'active' | 'resolved' }
   ) => {
-    const res = await fetch(`/api/comments/${id}`, {
+    const res = await apiFetch(`/api/comments/${id}`, {
       method: 'PATCH',
       headers: {
         'Content-Type': 'application/json',
@@ -802,7 +832,7 @@ export default function App() {
   };
 
   const handleDeleteComment = async (id: number) => {
-    const res = await fetch(`/api/comments/${id}`, {
+    const res = await apiFetch(`/api/comments/${id}`, {
       method: 'DELETE',
       headers: authHeaders(),
     });
@@ -816,7 +846,7 @@ export default function App() {
   };
 
   const handleLoadCommentHistory = async (commentId: number): Promise<CommentHistoryRecord[]> => {
-    const res = await fetch(`/api/comments/${commentId}/history`, {
+    const res = await apiFetch(`/api/comments/${commentId}/history`, {
       headers: authHeaders(),
     });
     if (!res.ok) return [];
@@ -825,7 +855,7 @@ export default function App() {
   };
 
   const handleTriggerSqliteBackup = async () => {
-    const res = await fetch('/api/comments/backups', {
+    const res = await apiFetch('/api/comments/backups', {
       method: 'POST',
       headers: authHeaders(),
     });
@@ -841,7 +871,7 @@ export default function App() {
   };
 
   const handleDownloadSqliteBackup = async (filename: string) => {
-    const res = await fetch(`/api/comments/backups/${encodeURIComponent(filename)}/download`, {
+    const res = await apiFetch(`/api/comments/backups/${encodeURIComponent(filename)}/download`, {
       headers: authHeaders(),
     });
     if (!res.ok) {
@@ -860,11 +890,12 @@ export default function App() {
   };
 
   const handleLogout = async () => {
-    await fetch('/api/auth/logout', {
+    await apiFetch('/api/auth/logout', {
       method: 'POST',
       headers: authHeaders(),
     });
     bearerTokenRef.current = '';
+    isAuthenticatedRef.current = false;
     setBearerToken('');
     setSessionError('');
     setAuthStatus((prev) => ({
@@ -898,6 +929,7 @@ export default function App() {
     session?: SessionInfo | null
   ) => {
     bearerTokenRef.current = token;
+    isAuthenticatedRef.current = true;
     setBearerToken(token);
     setSessionError('');
     setAuthStatus((prev) => ({

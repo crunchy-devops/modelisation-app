@@ -45,7 +45,10 @@ export default defineConfig(() => {
       hmr: process.env.DISABLE_HMR !== 'true',
       // Disable file watching when DISABLE_HMR is true to save CPU during agent edits,
       // and always ignore runtime workspace/ files (SQLite DB, .auth, uploaded HTML).
-      watch: process.env.DISABLE_HMR === 'true' ? null : { ignored: ['**/workspace/**'] },
+      watch:
+        process.env.DISABLE_HMR === 'true'
+          ? null
+          : { ignored: [/[\\/]workspace([\\/]|$)/, /\.sqlite3(-wal|-shm)?$/] },
     },
   };
 });
