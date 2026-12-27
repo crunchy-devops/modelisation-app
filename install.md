@@ -93,7 +93,7 @@ cd /opt/modelisation-app
 
 ### 4.2 Préparer le répertoire persistant `workspace`
 
-Le conteneur exécute l'application sous l'utilisateur non-privilégié `node` (UID/GID `1000`). Créez le dossier `workspace` avec les bons droits afin que Git, la liste blanche et SQLite3 puissent écrire sans erreur :
+L'entrypoint Docker (`docker-entrypoint.sh`) ajuste automatiquement les permissions du volume monté `/app/workspace` pour l'utilisateur non-privilégié `node` (UID/GID `1000`) au démarrage du conteneur. Par bonne pratique, créez le dossier sur l'hôte avant le premier lancement :
 
 ```bash
 mkdir -p /opt/modelisation-app/workspace
