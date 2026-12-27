@@ -55,6 +55,22 @@ export interface WhitelistEntry {
   createdAt: string;
 }
 
+export interface SessionInfo {
+  sessionId: string;
+  email: string;
+  role: UserRole;
+  issuedAt: string;
+  expiresAt: string;
+  passwordExpiresAt: string | null;
+  passwordVersion: number;
+  storageMode: 'memory_bearer_hmac_sha256';
+  persistedInSqlite: boolean;
+  firstLoginAt: string | null;
+  lastLoginAt: string | null;
+  loginCount: number;
+  isFirstLogin: boolean;
+}
+
 export interface AuthStatus {
   configured: boolean;
   authenticated: boolean;
@@ -62,6 +78,7 @@ export interface AuthStatus {
   role?: UserRole;
   passwordExpiresAt?: string | null;
   whitelistCount: number;
+  session?: SessionInfo | null;
 }
 
 export interface StackFile {

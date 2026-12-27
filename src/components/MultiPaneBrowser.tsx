@@ -1212,17 +1212,19 @@ export function MultiPaneBrowser({
             <span className="hidden xl:inline">Onglet externe</span>
           </a>
 
-          <button
-            type="button"
-            onClick={() => {
-              setIsFullscreen(false);
-              onEditFile(activeCleanFile);
-            }}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-2.5 py-1.5 text-xs font-medium text-white transition-colors hover:bg-slate-800 whitespace-nowrap"
-          >
-            <FileCode2 className="h-3.5 w-3.5" />
-            Éditer
-          </button>
+          {authStatus.authenticated && authStatus.role === 'admin' && (
+            <button
+              type="button"
+              onClick={() => {
+                setIsFullscreen(false);
+                onEditFile(activeCleanFile);
+              }}
+              className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-2.5 py-1.5 text-xs font-medium text-white transition-colors hover:bg-slate-800 whitespace-nowrap"
+            >
+              <FileCode2 className="h-3.5 w-3.5" />
+              Éditer
+            </button>
+          )}
         </div>
       </div>
 

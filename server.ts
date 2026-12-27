@@ -11,6 +11,7 @@ import {
   revokeSessionToken,
   SessionPayload,
   setupAdminAccount,
+  syncAdminFromEnv,
   upsertWhitelistMember,
   verifySessionToken,
 } from './server/auth.ts';
@@ -83,7 +84,7 @@ function requireAdminAuth(req: AuthenticatedRequest, res: Response, next: NextFu
   }
   if (payload.role !== 'admin') {
     res.status(403).json({
-      error: 'Action réservée à l’administrateur de la liste blanche.',
+      error: 'Action réservée à l’administrateur (l’import et l’édition sont réservés à l’administrateur).',
     });
     return;
   }
@@ -143,6 +144,7 @@ async function startServer(): Promise<void> {
   initializeWorkspace();
   ensureGitRepository();
   initializeCommentsDatabase();
+  syncAdminFromEnv();
   if (listGitCommits(1).length === 0) {
     commitLocal({
       message: 'Version initiale du répertoire de modélisation',
@@ -168,6 +170,7 @@ async function startServer(): Promise<void> {
       role: session?.role,
       passwordExpiresAt: session?.passwordExpiresAt ?? null,
       whitelistCount: session?.role === 'admin' ? summary.whitelistCount : 0,
+      session: session?.sessionInfo ?? null,
     });
   });
 
@@ -185,6 +188,7 @@ async function startServer(): Promise<void> {
         role: result.role,
         passwordExpiresAt: result.passwordExpiresAt,
         token: result.token,
+        session: result.session,
       });
     } catch (err) {
       res.status(400).json({ error: err instanceof Error ? err.message : 'Erreur lors de la configuration.' });
@@ -205,6 +209,7 @@ async function startServer(): Promise<void> {
         role: result.role,
         passwordExpiresAt: result.passwordExpiresAt,
         token: result.token,
+        session: result.session,
       });
     } catch (err) {
       res.status(401).json({ error: err instanceof Error ? err.message : 'Accès refusé.' });
@@ -248,7 +253,7 @@ async function startServer(): Promise<void> {
   });
 
   // --- HTML & CSS Workspace Directory Routes ---
-  app.get('/api/files', (_req: Request, res: Response) => {
+  app.get('/api/files', requireWhitelistAuth, (_req: AuthenticatedRequest, res: Response) => {
     try {
       const files = listCurrentFiles();
       res.json({
@@ -264,7 +269,7 @@ async function startServer(): Promise<void> {
     }
   });
 
-  app.post('/api/files/import', requireWhitelistAuth, (req: AuthenticatedRequest, res: Response) => {
+  app.post('/api/files/import', requireAdminAuth, (req: AuthenticatedRequest, res: Response) => {
     try {
       const { files, mode, autoSyncIndex, label, skipCommit, totalBatchCount } = req.body as {
         files?: Array<{ name: string; content: string; encoding?: 'utf8' | 'base64' }>;
@@ -323,7 +328,7 @@ async function startServer(): Promise<void> {
     }
   });
 
-  app.post('/api/files', requireWhitelistAuth, (req: AuthenticatedRequest, res: Response) => {
+  app.post('/api/files', requireAdminAuth, (req: AuthenticatedRequest, res: Response) => {
     try {
       const { name, content, label } = req.body as { name?: string; content?: string; label?: string };
       if (typeof name !== 'string' || typeof content !== 'string') {
@@ -353,7 +358,7 @@ async function startServer(): Promise<void> {
     }
   });
 
-  app.get('/api/files/*', (req: Request, res: Response) => {
+  app.get('/api/files/*', requireWhitelistAuth, (req: AuthenticatedRequest, res: Response) => {
     try {
       const relPath = String((req.params as Record<string, string>)[0] || '');
       const file = readCurrentFile(relPath);
@@ -363,7 +368,7 @@ async function startServer(): Promise<void> {
     }
   });
 
-  app.put('/api/files/*', requireWhitelistAuth, (req: AuthenticatedRequest, res: Response) => {
+  app.put('/api/files/*', requireAdminAuth, (req: AuthenticatedRequest, res: Response) => {
     try {
       const relPath = String((req.params as Record<string, string>)[0] || '');
       const { content, label } = req.body as { content?: string; label?: string };
@@ -390,7 +395,7 @@ async function startServer(): Promise<void> {
     }
   });
 
-  app.delete('/api/files/*', requireWhitelistAuth, (req: AuthenticatedRequest, res: Response) => {
+  app.delete('/api/files/*', requireAdminAuth, (req: AuthenticatedRequest, res: Response) => {
     try {
       const relPath = String((req.params as Record<string, string>)[0] || '');
       const { deletedName } = deleteCurrentFile(relPath);
@@ -404,7 +409,7 @@ async function startServer(): Promise<void> {
     }
   });
 
-  app.post('/api/index/sync', requireWhitelistAuth, (req: AuthenticatedRequest, res: Response) => {
+  app.post('/api/index/sync', requireAdminAuth, (req: AuthenticatedRequest, res: Response) => {
     try {
       const result = syncIndexFile();
       const archive = commitLocal({
@@ -421,7 +426,7 @@ async function startServer(): Promise<void> {
   });
 
   // --- Local Git History & Diff Routes ---
-  app.get('/api/archives', (_req: Request, res: Response) => {
+  app.get('/api/archives', requireWhitelistAuth, (_req: AuthenticatedRequest, res: Response) => {
     try {
       const archives = listGitCommits(50);
       res.json({
@@ -434,7 +439,7 @@ async function startServer(): Promise<void> {
     }
   });
 
-  app.post('/api/archives', requireWhitelistAuth, (req: AuthenticatedRequest, res: Response) => {
+  app.post('/api/archives', requireAdminAuth, (req: AuthenticatedRequest, res: Response) => {
     try {
       const { label } = req.body as { label?: string };
       const commit = commitLocal({
@@ -448,7 +453,7 @@ async function startServer(): Promise<void> {
     }
   });
 
-  app.get('/api/archives/:id/files/*', (req: Request, res: Response) => {
+  app.get('/api/archives/:id/files/*', requireWhitelistAuth, (req: AuthenticatedRequest, res: Response) => {
     try {
       const relPath = String((req.params as Record<string, string>)[0] || '');
       const result = readFileAtCommit(String(req.params.id), relPath);
@@ -458,7 +463,7 @@ async function startServer(): Promise<void> {
     }
   });
 
-  app.post('/api/archives/:id/restore', requireWhitelistAuth, (req: AuthenticatedRequest, res: Response) => {
+  app.post('/api/archives/:id/restore', requireAdminAuth, (req: AuthenticatedRequest, res: Response) => {
     try {
       const result = restoreGitCommit({
         commitHash: String(req.params.id),
@@ -474,7 +479,7 @@ async function startServer(): Promise<void> {
     }
   });
 
-  app.get('/api/git/diff', (req: Request, res: Response) => {
+  app.get('/api/git/diff', requireWhitelistAuth, (req: AuthenticatedRequest, res: Response) => {
     try {
       const from = typeof req.query.from === 'string' ? req.query.from : '';
       const to = typeof req.query.to === 'string' ? req.query.to : 'HEAD';
@@ -497,9 +502,8 @@ async function startServer(): Promise<void> {
   });
 
   // --- SQLite3 User Comments, Full History & Daily Backups ---
-  app.get('/api/comments', (req: Request, res: Response) => {
+  app.get('/api/comments', requireWhitelistAuth, (req: AuthenticatedRequest, res: Response) => {
     try {
-      const session = verifySessionToken(extractBearerToken(req));
       const pagePath = typeof req.query.page === 'string' ? req.query.page : undefined;
       const authorKey = typeof req.query.author === 'string' ? req.query.author : undefined;
       const includeDeleted = req.query.includeDeleted === '1' || req.query.includeDeleted === 'true';
@@ -507,7 +511,7 @@ async function startServer(): Promise<void> {
         pagePath,
         authorKey,
         includeDeleted,
-        session,
+        session: req.session,
       });
       res.json({ comments });
     } catch (err) {
@@ -515,7 +519,7 @@ async function startServer(): Promise<void> {
     }
   });
 
-  app.get('/api/comments/users', (_req: Request, res: Response) => {
+  app.get('/api/comments/users', requireWhitelistAuth, (_req: AuthenticatedRequest, res: Response) => {
     try {
       res.json({ users: listCommentUserSummaries() });
     } catch (err) {
@@ -523,7 +527,7 @@ async function startServer(): Promise<void> {
     }
   });
 
-  app.get('/api/comments/backups', (_req: Request, res: Response) => {
+  app.get('/api/comments/backups', requireWhitelistAuth, (_req: AuthenticatedRequest, res: Response) => {
     try {
       res.json(getDatabaseSummary());
     } catch (err) {
@@ -559,7 +563,7 @@ async function startServer(): Promise<void> {
     }
   );
 
-  app.get('/api/comments/:id/history', (req: Request, res: Response) => {
+  app.get('/api/comments/:id/history', requireWhitelistAuth, (req: AuthenticatedRequest, res: Response) => {
     try {
       const id = Number(req.params.id);
       if (!Number.isInteger(id) || id <= 0) {
@@ -641,7 +645,7 @@ async function startServer(): Promise<void> {
   });
 
   // --- Production Go / Vue.js / Docker / CrowdSec / Let's Encrypt Blueprint Files ---
-  app.get('/api/stack', (_req: Request, res: Response) => {
+  app.get('/api/stack', requireAdminAuth, (_req: AuthenticatedRequest, res: Response) => {
     try {
       const files = collectDeployStackFiles();
       res.json({ files });

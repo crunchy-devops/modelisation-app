@@ -17,6 +17,8 @@ interface ArchivesViewProps {
   archives: ArchiveManifest[];
   archivesPath: string;
   authenticated: boolean;
+  isAdmin: boolean;
+  bearerToken: string;
   onRequireAuth: () => void;
   onCreateSnapshot: (label: string) => Promise<void>;
   onRestoreArchive: (archiveId: string) => Promise<void>;
@@ -57,6 +59,8 @@ export function ArchivesView({
   archives,
   archivesPath,
   authenticated,
+  isAdmin,
+  bearerToken,
   onRequireAuth,
   onCreateSnapshot,
   onRestoreArchive,
@@ -124,7 +128,9 @@ export function ArchivesView({
         if (params.file) {
           qs.set('file', params.file);
         }
-        const res = await fetch(`/api/git/diff?${qs.toString()}`);
+        const res = await fetch(`/api/git/diff?${qs.toString()}`, {
+          headers: bearerToken ? { Authorization: `Bearer ${bearerToken}` } : {},
+        });
         const data = await res.json();
         if (!res.ok) {
           throw new Error(data.error || 'Impossible de charger git diff.');
@@ -137,7 +143,7 @@ export function ArchivesView({
         setLoadingDiff(false);
       }
     },
-    []
+    [bearerToken]
   );
 
   useEffect(() => {
@@ -183,7 +189,10 @@ export function ArchivesView({
         .map((segment) => encodeURIComponent(segment))
         .join('/');
       const res = await fetch(
-        `/api/archives/${encodeURIComponent(archive.id)}/files/${encodedFilePath}`
+        `/api/archives/${encodeURIComponent(archive.id)}/files/${encodedFilePath}`,
+        {
+          headers: bearerToken ? { Authorization: `Bearer ${bearerToken}` } : {},
+        }
       );
       if (res.ok) {
         const data = await res.json();
@@ -233,23 +242,25 @@ export function ArchivesView({
           </p>
         </div>
 
-        <form onSubmit={handleManualCommit} className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row">
-          <input
-            type="text"
-            value={commitMessage}
-            onChange={(e) => setCommitMessage(e.target.value)}
-            placeholder="Message de commit..."
-            className="w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-600/20 sm:w-60"
-          />
-          <button
-            type="submit"
-            disabled={creating}
-            className="inline-flex shrink-0 items-center justify-center gap-2 rounded-lg bg-blue-700 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-blue-800 disabled:opacity-60 whitespace-nowrap"
-          >
-            <GitCommitHorizontal className="h-4 w-4" />
-            {creating ? 'Commit...' : 'Créer un commit'}
-          </button>
-        </form>
+        {isAdmin && (
+          <form onSubmit={handleManualCommit} className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row">
+            <input
+              type="text"
+              value={commitMessage}
+              onChange={(e) => setCommitMessage(e.target.value)}
+              placeholder="Message de commit..."
+              className="w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-600/20 sm:w-60"
+            />
+            <button
+              type="submit"
+              disabled={creating}
+              className="inline-flex shrink-0 items-center justify-center gap-2 rounded-lg bg-blue-700 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-blue-800 disabled:opacity-60 whitespace-nowrap"
+            >
+              <GitCommitHorizontal className="h-4 w-4" />
+              {creating ? 'Commit...' : 'Créer un commit'}
+            </button>
+          </form>
+        )}
       </div>
 
       {/* Interactive git diff Console Window */}
@@ -509,40 +520,41 @@ export function ArchivesView({
                             Fichiers
                           </button>
 
-                          {isConfirming ? (
-                            <div className="inline-flex items-center gap-1.5">
+                          {isAdmin &&
+                            (isConfirming ? (
+                              <div className="inline-flex items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  disabled={restoringId === arch.id}
+                                  onClick={() => handleConfirmRestore(arch.id)}
+                                  className="rounded-lg bg-blue-700 px-3 py-1.5 text-xs font-medium text-white hover:bg-blue-800 disabled:opacity-60"
+                                >
+                                  {restoringId === arch.id ? 'Restauration...' : 'Confirmer'}
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmRestoreId(null)}
+                                  className="rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs text-slate-600 hover:bg-slate-100"
+                                >
+                                  Annuler
+                                </button>
+                              </div>
+                            ) : (
                               <button
                                 type="button"
-                                disabled={restoringId === arch.id}
-                                onClick={() => handleConfirmRestore(arch.id)}
-                                className="rounded-lg bg-blue-700 px-3 py-1.5 text-xs font-medium text-white hover:bg-blue-800 disabled:opacity-60"
+                                onClick={() => {
+                                  if (!authenticated) {
+                                    onRequireAuth();
+                                    return;
+                                  }
+                                  setConfirmRestoreId(arch.id);
+                                }}
+                                className="inline-flex items-center gap-1.5 rounded-lg border border-blue-200 bg-blue-50 px-2.5 py-1.5 text-xs font-medium text-blue-800 transition-colors hover:bg-blue-100"
                               >
-                                {restoringId === arch.id ? 'Restauration...' : 'Confirmer'}
+                                <RotateCcw className="h-3.5 w-3.5" />
+                                Restaurer
                               </button>
-                              <button
-                                type="button"
-                                onClick={() => setConfirmRestoreId(null)}
-                                className="rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs text-slate-600 hover:bg-slate-100"
-                              >
-                                Annuler
-                              </button>
-                            </div>
-                          ) : (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                if (!authenticated) {
-                                  onRequireAuth();
-                                  return;
-                                }
-                                setConfirmRestoreId(arch.id);
-                              }}
-                              className="inline-flex items-center gap-1.5 rounded-lg border border-blue-200 bg-blue-50 px-2.5 py-1.5 text-xs font-medium text-blue-800 transition-colors hover:bg-blue-100"
-                            >
-                              <RotateCcw className="h-3.5 w-3.5" />
-                              Restaurer
-                            </button>
-                          )}
+                            ))}
                         </div>
                       </td>
                     </tr>

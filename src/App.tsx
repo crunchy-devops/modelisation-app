@@ -29,8 +29,10 @@ import {
   type ExtractedUploadItem,
   ImportFolderModal,
 } from './components/ImportFolderModal';
+import { LoginGateScreen } from './components/LoginGateScreen';
 import { MultiPaneBrowser } from './components/MultiPaneBrowser';
 import { NewFileModal } from './components/NewFileModal';
+import { SessionBanner } from './components/SessionBanner';
 import { WhitelistView } from './components/WhitelistView';
 import type {
   ArchiveManifest,
@@ -39,6 +41,7 @@ import type {
   CommentRecord,
   CommentsDatabaseSummary,
   CommentUserSummary,
+  SessionInfo,
   StackFile,
   UserRole,
   WhitelistEntry,
@@ -73,6 +76,8 @@ export default function App() {
   });
   const [whitelistEntries, setWhitelistEntries] = useState<WhitelistEntry[]>([]);
   const [authModalOpen, setAuthModalOpen] = useState(false);
+  const [sessionDetailsOpen, setSessionDetailsOpen] = useState(false);
+  const [checkingAuth, setCheckingAuth] = useState(true);
 
   // Directory, comments & editor state
   const [files, setFiles] = useState<WorkspaceFileSummary[]>([]);
@@ -126,13 +131,23 @@ export default function App() {
     }
   }, [bearerToken]);
 
-  const fetchFiles = useCallback(async () => {
-    const res = await fetch('/api/files');
-    if (res.ok) {
-      const data = await res.json();
-      setFiles(data.files || []);
-    }
-  }, []);
+  const fetchFiles = useCallback(
+    async (tokenOverride?: string) => {
+      const token = tokenOverride !== undefined ? tokenOverride : bearerToken;
+      if (!token) {
+        setFiles([]);
+        return;
+      }
+      const res = await fetch('/api/files', {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (res.ok) {
+        const data = await res.json();
+        setFiles(data.files || []);
+      }
+    },
+    [bearerToken]
+  );
 
   const fetchWhitelist = useCallback(
     async (tokenOverride?: string) => {
@@ -154,37 +169,65 @@ export default function App() {
     [bearerToken]
   );
 
-  const fetchArchives = useCallback(async () => {
-    const res = await fetch('/api/archives');
-    if (res.ok) {
-      const data = await res.json();
-      setArchives(data.archives || []);
-      if (data.archivesPath) setArchivesPath(data.archivesPath);
-    }
-  }, []);
+  const fetchArchives = useCallback(
+    async (tokenOverride?: string) => {
+      const token = tokenOverride !== undefined ? tokenOverride : bearerToken;
+      if (!token) {
+        setArchives([]);
+        return;
+      }
+      const res = await fetch('/api/archives', {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (res.ok) {
+        const data = await res.json();
+        setArchives(data.archives || []);
+        if (data.archivesPath) setArchivesPath(data.archivesPath);
+      }
+    },
+    [bearerToken]
+  );
 
-  const fetchStack = useCallback(async () => {
-    const res = await fetch('/api/stack');
-    if (res.ok) {
-      const data = await res.json();
-      setStackFiles(data.files || []);
-    }
-  }, []);
+  const fetchStack = useCallback(
+    async (tokenOverride?: string) => {
+      const token = tokenOverride !== undefined ? tokenOverride : bearerToken;
+      if (!token) {
+        setStackFiles([]);
+        return;
+      }
+      const res = await fetch('/api/stack', {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (res.ok) {
+        const data = await res.json();
+        setStackFiles(data.files || []);
+      } else {
+        setStackFiles([]);
+      }
+    },
+    [bearerToken]
+  );
 
   const fetchCommentsData = useCallback(
     async (options?: { tokenOverride?: string; includeDeletedOverride?: boolean }) => {
       const token = options?.tokenOverride !== undefined ? options.tokenOverride : bearerToken;
+      if (!token) {
+        setComments([]);
+        setCommentUsers([]);
+        setCommentsDbSummary(null);
+        return;
+      }
       const includeDel =
         options?.includeDeletedOverride !== undefined
           ? options.includeDeletedOverride
           : includeDeletedComments;
       setLoadingComments(true);
       try {
-        const headers: Record<string, string> = token ? { Authorization: `Bearer ${token}` } : {};
+        const headers: Record<string, string> = { Authorization: `Bearer ${token}` };
         const [commentsRes, usersRes, backupsRes] = await Promise.all([
           fetch(`/api/comments${includeDel ? '?includeDeleted=1' : ''}`, { headers }),
-          fetch('/api/comments/users'),
-          fetch('/api/comments/backups'),
+          fetch('/api/comments/users', { headers }),
+          fetch('/api/comments/backups', { headers }),
         ]);
         if (commentsRes.ok) {
           const data = await commentsRes.json();
@@ -205,37 +248,38 @@ export default function App() {
     [bearerToken, includeDeletedComments]
   );
 
-  const loadFileContent = useCallback(async (filename: string) => {
-    const res = await fetch(`/api/files/${encodePathSegments(filename)}`);
-    if (!res.ok) return;
-    const data = await res.json();
-    setEditorContent(data.content || '');
-    setSavedContent(data.content || '');
-    setConfirmDelete(false);
-  }, []);
+  const loadFileContent = useCallback(
+    async (filename: string, tokenOverride?: string) => {
+      const token = tokenOverride !== undefined ? tokenOverride : bearerToken;
+      if (!token) return;
+      const res = await fetch(`/api/files/${encodePathSegments(filename)}`, {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      if (!res.ok) return;
+      const data = await res.json();
+      setEditorContent(data.content || '');
+      setSavedContent(data.content || '');
+      setConfirmDelete(false);
+    },
+    [bearerToken]
+  );
 
   useEffect(() => {
     let active = true;
     (async () => {
       try {
-        await Promise.all([
-          fetchAuthStatus(),
-          fetchFiles(),
-          fetchArchives(),
-          fetchStack(),
-          fetchCommentsData(),
-        ]);
-        if (active) {
-          await loadFileContent('index.html');
-        }
+        await fetchAuthStatus('');
       } finally {
-        if (active) setLoadingWorkspace(false);
+        if (active) {
+          setCheckingAuth(false);
+          setLoadingWorkspace(false);
+        }
       }
     })();
     return () => {
       active = false;
     };
-  }, [fetchAuthStatus, fetchFiles, fetchArchives, fetchStack, fetchCommentsData, loadFileContent]);
+  }, [fetchAuthStatus]);
 
   const filteredFiles = useMemo(() => {
     return files.filter((file) => {
@@ -294,21 +338,32 @@ export default function App() {
   );
   const hasUnsavedChanges = !selectedFileMeta?.isBinary && editorContent !== savedContent;
 
+  const isAdmin = authStatus.authenticated && authStatus.role === 'admin';
+
   const handleSelectFile = async (file: WorkspaceFileSummary) => {
     setSelectedFile(file.name);
     setMobileSidebarOpen(false);
-    await loadFileContent(file.name);
     if (file.kind === 'html') {
       setPreviewPage(file.name);
       setPreviewVersion(Date.now());
-    } else if (activeView === 'preview') {
-      setActiveView('editor');
+      if (isAdmin) {
+        await loadFileContent(file.name);
+      }
+      return;
+    }
+    if (isAdmin) {
+      await loadFileContent(file.name);
+      if (activeView === 'preview') {
+        setActiveView('editor');
+      }
+    } else {
+      showNotice('L’édition et la consultation du code source des fichiers sont réservées à l’administrateur.');
     }
   };
 
   const handleSaveFile = async () => {
-    if (!authStatus.authenticated) {
-      setAuthModalOpen(true);
+    if (!isAdmin) {
+      showNotice('L’édition des fichiers est réservée à l’administrateur.', 'error');
       return;
     }
     setSaving(true);
@@ -341,9 +396,8 @@ export default function App() {
   };
 
   const handleCreateFile = async (name: string, content: string) => {
-    if (!authStatus.authenticated) {
-      setAuthModalOpen(true);
-      throw new Error('Connexion par liste blanche requise.');
+    if (!isAdmin) {
+      throw new Error('La création de fichiers est réservée à l’administrateur.');
     }
     const res = await fetch('/api/files', {
       method: 'POST',
@@ -383,9 +437,8 @@ export default function App() {
       totalFiles: number;
     }) => void
   ) => {
-    if (!authStatus.authenticated) {
-      setAuthModalOpen(true);
-      throw new Error('Connexion par liste blanche requise pour importer un dossier.');
+    if (!isAdmin) {
+      throw new Error('L’importation de dossiers est réservée à l’administrateur.');
     }
 
     const MAX_CHUNK_FILES = 200;
@@ -460,20 +513,19 @@ export default function App() {
   const handleSidebarDrop = async (e: React.DragEvent) => {
     e.preventDefault();
     setSidebarDragOver(false);
-    const extracted = await extractItemsFromDataTransfer(e.dataTransfer);
-    if (extracted.length === 0) return;
-    if (!authStatus.authenticated) {
-      setAuthModalOpen(true);
-      showNotice('Connectez-vous avec votre accès en liste blanche pour importer des dossiers et fichiers.', 'info');
+    if (!isAdmin) {
+      showNotice('L’importation de dossiers et de fichiers est réservée à l’administrateur.', 'error');
       return;
     }
+    const extracted = await extractItemsFromDataTransfer(e.dataTransfer);
+    if (extracted.length === 0) return;
     setDroppedImportItems(extracted);
     setImportModalOpen(true);
   };
 
   const handleDeleteSelectedFile = async () => {
-    if (!authStatus.authenticated) {
-      setAuthModalOpen(true);
+    if (!isAdmin) {
+      showNotice('La suppression de fichiers est réservée à l’administrateur.', 'error');
       return;
     }
     const res = await fetch(`/api/files/${encodePathSegments(selectedFile)}`, {
@@ -496,8 +548,8 @@ export default function App() {
   };
 
   const handleSyncIndex = async () => {
-    if (!authStatus.authenticated) {
-      setAuthModalOpen(true);
+    if (!isAdmin) {
+      showNotice('La synchronisation de index.html est réservée à l’administrateur.', 'error');
       return;
     }
     setSyncingIndex(true);
@@ -665,7 +717,9 @@ export default function App() {
   };
 
   const handleLoadCommentHistory = async (commentId: number): Promise<CommentHistoryRecord[]> => {
-    const res = await fetch(`/api/comments/${commentId}/history`);
+    const res = await fetch(`/api/comments/${commentId}/history`, {
+      headers: authHeaders(),
+    });
     if (!res.ok) return [];
     const data = await res.json();
     return (data.history || []) as CommentHistoryRecord[];
@@ -713,47 +767,89 @@ export default function App() {
     });
     setBearerToken('');
     setWhitelistEntries([]);
-    if (activeView === 'access') {
-      setActiveView('preview');
-    }
-    await Promise.all([fetchAuthStatus(''), fetchCommentsData({ tokenOverride: '' })]);
-    showNotice('Session fermée.');
+    setFiles([]);
+    setArchives([]);
+    setStackFiles([]);
+    setComments([]);
+    setCommentUsers([]);
+    setCommentsDbSummary(null);
+    setEditorContent('');
+    setSavedContent('');
+    setNotice(null);
+    setSessionDetailsOpen(false);
+    setActiveView('preview');
+    await fetchAuthStatus('');
   };
 
   const handleAuthenticated = async (
     token: string,
     email: string,
     role: UserRole,
-    passwordExpiresAt: string | null
+    passwordExpiresAt: string | null,
+    session?: SessionInfo | null
   ) => {
     setBearerToken(token);
-    await Promise.all([fetchAuthStatus(token), fetchCommentsData({ tokenOverride: token })]);
-    if (role === 'admin') {
-      await fetchWhitelist(token);
-      showNotice(`Connecté en tant qu’administrateur (${email}).`);
-    } else {
-      if (activeView === 'access') {
-        setActiveView('preview');
+    setLoadingWorkspace(true);
+    if (session?.isFirstLogin) {
+      setSessionDetailsOpen(true);
+    }
+    try {
+      const tasks: Array<Promise<unknown>> = [
+        fetchAuthStatus(token),
+        fetchFiles(token),
+        fetchArchives(token),
+        fetchCommentsData({ tokenOverride: token }),
+      ];
+      if (role === 'admin') {
+        tasks.push(fetchWhitelist(token), fetchStack(token), loadFileContent('index.html', token));
+      } else {
+        setWhitelistEntries([]);
+        setStackFiles([]);
+        if (activeView === 'editor' || activeView === 'access' || activeView === 'deploy') {
+          setActiveView('preview');
+        }
       }
-      const expText = passwordExpiresAt
-        ? ` · accès valide jusqu’au ${new Intl.DateTimeFormat('fr-FR', { dateStyle: 'short', timeStyle: 'short' }).format(new Date(passwordExpiresAt))}`
-        : '';
-      showNotice(`Connecté via liste blanche (${email}${expText}).`);
+      await Promise.all(tasks);
+      setPreviewPage('index.html');
+      setSelectedFile('index.html');
+      setPreviewVersion(Date.now());
+      if (role === 'admin') {
+        showNotice(
+          session?.isFirstLogin
+            ? `Connecté en tant qu’administrateur (${email}) · login enregistré dans SQLite3.`
+            : `Connecté en tant qu’administrateur (${email}).`
+        );
+      } else {
+        const expText = passwordExpiresAt
+          ? ` · accès valide jusqu’au ${new Intl.DateTimeFormat('fr-FR', { dateStyle: 'short', timeStyle: 'short' }).format(new Date(passwordExpiresAt))}`
+          : '';
+        showNotice(`Connecté via liste blanche (${email}${expText}) · consultation et commentaires autorisés.`);
+      }
+    } finally {
+      setLoadingWorkspace(false);
     }
   };
 
-  const isAdmin = authStatus.authenticated && authStatus.role === 'admin';
-
   const navItems: Array<{ id: ActiveView; label: string }> = [
     { id: 'preview', label: 'Navigation' },
-    { id: 'editor', label: 'Éditeur' },
+    ...(isAdmin ? [{ id: 'editor' as const, label: 'Éditeur' }] : []),
     { id: 'comments', label: 'Commentaires' },
     { id: 'archives', label: 'Archives' },
     ...(isAdmin ? [{ id: 'access' as const, label: 'Accès' }] : []),
-    { id: 'deploy', label: 'Déploiement' },
+    ...(isAdmin ? [{ id: 'deploy' as const, label: 'Déploiement' }] : []),
   ];
 
-  const showDirectorySidebar = activeView === 'preview' || activeView === 'editor';
+  const showDirectorySidebar = activeView === 'preview' || (activeView === 'editor' && isAdmin);
+
+  if (!authStatus.authenticated) {
+    return (
+      <LoginGateScreen
+        authStatus={authStatus}
+        checkingAuth={checkingAuth}
+        onAuthenticated={handleAuthenticated}
+      />
+    );
+  }
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900">
@@ -799,16 +895,34 @@ export default function App() {
             ))}
           </nav>
 
-          <div className="shrink-0">
+          <div className="flex items-center gap-2.5 shrink-0">
             {authStatus.authenticated ? (
-              <button
-                type="button"
-                onClick={handleLogout}
-                className="inline-flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-4 py-2 text-xs font-medium text-slate-800 transition-colors hover:bg-slate-50 whitespace-nowrap shrink-0"
-              >
-                <LogOut className="h-3.5 w-3.5 text-slate-500" />
-                Déconnexion
-              </button>
+              <>
+                <button
+                  type="button"
+                  onClick={() => setSessionDetailsOpen((prev) => !prev)}
+                  title="Afficher ou masquer la valeur de la session ouverte"
+                  className="hidden sm:inline-flex items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs text-slate-700 transition-colors hover:bg-slate-100 max-w-[260px]"
+                >
+                  <ShieldCheck
+                    className={`h-3.5 w-3.5 shrink-0 ${
+                      isAdmin ? 'text-blue-700' : 'text-emerald-700'
+                    }`}
+                  />
+                  <span className="truncate font-medium text-slate-900">{authStatus.email}</span>
+                  <span className="shrink-0 text-[11px] font-semibold text-slate-500">
+                    {isAdmin ? 'Admin' : '48h'}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleLogout}
+                  className="inline-flex items-center gap-2 rounded-lg border border-slate-200 bg-white px-4 py-2 text-xs font-medium text-slate-800 transition-colors hover:bg-slate-50 whitespace-nowrap shrink-0"
+                >
+                  <LogOut className="h-3.5 w-3.5 text-slate-500" />
+                  Déconnexion
+                </button>
+              </>
             ) : (
               <button
                 type="button"
@@ -850,6 +964,13 @@ export default function App() {
 
       {/* Main Responsive Workspace Container */}
       <div className="mx-auto max-w-[1440px] px-4 py-6 sm:px-6">
+        <SessionBanner
+          authStatus={authStatus}
+          detailsOpen={sessionDetailsOpen}
+          onToggleDetails={() => setSessionDetailsOpen((prev) => !prev)}
+          onRequireAuth={() => setAuthModalOpen(true)}
+        />
+
         {notice && (
           <div
             className={`mb-5 flex items-center justify-between gap-4 rounded-lg border px-4 py-3 text-sm ${
@@ -888,19 +1009,23 @@ export default function App() {
 
             {/* Sidebar HTML/CSS Directory Explorer */}
             <aside
-              onDragOver={(e) => {
-                e.preventDefault();
-                setSidebarDragOver(true);
-              }}
-              onDragLeave={() => setSidebarDragOver(false)}
-              onDrop={handleSidebarDrop}
+              onDragOver={
+                isAdmin
+                  ? (e) => {
+                      e.preventDefault();
+                      setSidebarDragOver(true);
+                    }
+                  : undefined
+              }
+              onDragLeave={isAdmin ? () => setSidebarDragOver(false) : undefined}
+              onDrop={isAdmin ? handleSidebarDrop : undefined}
               className={`${
                 mobileSidebarOpen ? 'block' : 'hidden'
               } lg:col-span-3 lg:block`}
             >
               <div
                 className={`rounded-xl border bg-white p-4 transition-colors ${
-                  sidebarDragOver ? 'border-blue-600 ring-2 ring-blue-600/20' : 'border-slate-200'
+                  sidebarDragOver && isAdmin ? 'border-blue-600 ring-2 ring-blue-600/20' : 'border-slate-200'
                 }`}
               >
                 <div className="flex items-start justify-between gap-2">
@@ -910,25 +1035,21 @@ export default function App() {
                       modelisation / current
                     </p>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (!authStatus.authenticated) {
-                        setAuthModalOpen(true);
-                        return;
-                      }
-                      setNewFileModalOpen(true);
-                    }}
-                    title="Créer un fichier HTML ou CSS"
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50 whitespace-nowrap"
-                  >
-                    <FilePlus2 className="h-3.5 w-3.5" />
-                    Nouveau
-                  </button>
+                  {isAdmin && (
+                    <button
+                      type="button"
+                      onClick={() => setNewFileModalOpen(true)}
+                      title="Créer un fichier HTML ou CSS"
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 px-2.5 py-1.5 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50 whitespace-nowrap"
+                    >
+                      <FilePlus2 className="h-3.5 w-3.5" />
+                      Nouveau
+                    </button>
+                  )}
                 </div>
 
-                {/* Direct Browser Launch + Import Actions */}
-                <div className="mt-3 grid grid-cols-2 gap-2">
+                {/* Direct Browser Launch + Admin-Only Import Action */}
+                <div className={`mt-3 grid gap-2 ${isAdmin ? 'grid-cols-2' : 'grid-cols-1'}`}>
                   <a
                     href="/preview/index.html"
                     target="_blank"
@@ -939,21 +1060,19 @@ export default function App() {
                     <ExternalLink className="h-3.5 w-3.5 shrink-0" />
                     Ouvrir index
                   </a>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (!authStatus.authenticated) {
-                        setAuthModalOpen(true);
-                        return;
-                      }
-                      setDroppedImportItems(undefined);
-                      setImportModalOpen(true);
-                    }}
-                    className="flex items-center justify-center gap-1.5 rounded-lg border border-dashed border-slate-300 bg-slate-50/80 px-2.5 py-2 text-xs font-medium text-slate-700 transition-colors hover:border-blue-500 hover:bg-blue-50/50 hover:text-blue-800 whitespace-nowrap"
-                  >
-                    <FolderUp className="h-3.5 w-3.5 shrink-0" />
-                    Importer
-                  </button>
+                  {isAdmin && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDroppedImportItems(undefined);
+                        setImportModalOpen(true);
+                      }}
+                      className="flex items-center justify-center gap-1.5 rounded-lg border border-dashed border-slate-300 bg-slate-50/80 px-2.5 py-2 text-xs font-medium text-slate-700 transition-colors hover:border-blue-500 hover:bg-blue-50/50 hover:text-blue-800 whitespace-nowrap"
+                    >
+                      <FolderUp className="h-3.5 w-3.5 shrink-0" />
+                      Importer
+                    </button>
+                  )}
                 </div>
 
                 {/* Unboxed quiet metadata summary */}
@@ -1164,23 +1283,25 @@ export default function App() {
                   )}
                 </div>
 
-                <div className="mt-4 border-t border-slate-100 pt-3">
-                  <button
-                    type="button"
-                    disabled={syncingIndex}
-                    onClick={handleSyncIndex}
-                    className="flex w-full items-center justify-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-100 disabled:opacity-60"
-                  >
-                    <RefreshCw className={`h-3.5 w-3.5 ${syncingIndex ? 'animate-spin' : ''}`} />
-                    {syncingIndex ? 'Synchronisation...' : 'Synchroniser index.html'}
-                  </button>
-                </div>
+                {isAdmin && (
+                  <div className="mt-4 border-t border-slate-100 pt-3">
+                    <button
+                      type="button"
+                      disabled={syncingIndex}
+                      onClick={handleSyncIndex}
+                      className="flex w-full items-center justify-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-100 disabled:opacity-60"
+                    >
+                      <RefreshCw className={`h-3.5 w-3.5 ${syncingIndex ? 'animate-spin' : ''}`} />
+                      {syncingIndex ? 'Synchronisation...' : 'Synchroniser index.html'}
+                    </button>
+                  </div>
+                )}
               </div>
             </aside>
 
-            {/* Primary Main Panel: Built-in Multi-Pane Web Browser OR HTML/CSS Code Editor */}
+            {/* Primary Main Panel: Built-in Multi-Pane Web Browser OR Admin HTML/CSS Code Editor */}
             <main className="lg:col-span-9">
-              {activeView === 'preview' ? (
+              {activeView === 'preview' || !isAdmin ? (
                 <MultiPaneBrowser
                   files={files}
                   activePage={previewPage}
@@ -1192,6 +1313,7 @@ export default function App() {
                     setSelectedFile(relPath);
                   }}
                   onEditFile={(relPath) => {
+                    if (!isAdmin) return;
                     setSelectedFile(relPath);
                     void loadFileContent(relPath);
                     setActiveView('editor');
@@ -1404,11 +1526,13 @@ export default function App() {
             archives={archives}
             archivesPath={archivesPath}
             authenticated={authStatus.authenticated}
+            isAdmin={isAdmin}
+            bearerToken={bearerToken}
             onRequireAuth={() => setAuthModalOpen(true)}
             onCreateSnapshot={handleCreateSnapshot}
             onRestoreArchive={handleRestoreArchive}
           />
-        ) : activeView === 'access' ? (
+        ) : activeView === 'access' && isAdmin ? (
           <WhitelistView
             authStatus={authStatus}
             entries={whitelistEntries}
@@ -1416,9 +1540,9 @@ export default function App() {
             onAddOrRenew={handleAddOrRenewWhitelist}
             onRemove={handleRemoveWhitelist}
           />
-        ) : (
+        ) : isAdmin ? (
           <DeployStackView stackFiles={stackFiles} />
-        )}
+        ) : null}
       </div>
 
       {/* Modals */}
@@ -1428,20 +1552,24 @@ export default function App() {
         onClose={() => setAuthModalOpen(false)}
         onAuthenticated={handleAuthenticated}
       />
-      <NewFileModal
-        open={newFileModalOpen}
-        onClose={() => setNewFileModalOpen(false)}
-        onCreate={handleCreateFile}
-      />
-      <ImportFolderModal
-        open={importModalOpen}
-        initialItems={droppedImportItems}
-        onClose={() => {
-          setImportModalOpen(false);
-          setDroppedImportItems(undefined);
-        }}
-        onImport={handleImportFolder}
-      />
+      {isAdmin && (
+        <>
+          <NewFileModal
+            open={newFileModalOpen}
+            onClose={() => setNewFileModalOpen(false)}
+            onCreate={handleCreateFile}
+          />
+          <ImportFolderModal
+            open={importModalOpen}
+            initialItems={droppedImportItems}
+            onClose={() => {
+              setImportModalOpen(false);
+              setDroppedImportItems(undefined);
+            }}
+            onImport={handleImportFolder}
+          />
+        </>
+      )}
     </div>
   );
 }

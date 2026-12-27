@@ -1,17 +1,24 @@
 import React, { useState } from 'react';
-import { KeyRound, ShieldCheck, X } from 'lucide-react';
-import type { AuthStatus, UserRole } from '../types';
+import { Eye, EyeOff, KeyRound, ShieldCheck, X } from 'lucide-react';
+import type { AuthStatus, SessionInfo, UserRole } from '../types';
 
 interface AuthModalProps {
   open: boolean;
   authStatus: AuthStatus;
   onClose: () => void;
-  onAuthenticated: (token: string, email: string, role: UserRole, passwordExpiresAt: string | null) => void;
+  onAuthenticated: (
+    token: string,
+    email: string,
+    role: UserRole,
+    passwordExpiresAt: string | null,
+    session?: SessionInfo | null
+  ) => void;
 }
 
 export function AuthModal({ open, authStatus, onClose, onAuthenticated }: AuthModalProps) {
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
 
@@ -22,6 +29,7 @@ export function AuthModal({ open, authStatus, onClose, onAuthenticated }: AuthMo
   const resetAndClose = () => {
     setError('');
     setPassword('');
+    setShowPassword(false);
     onClose();
   };
 
@@ -40,7 +48,13 @@ export function AuthModal({ open, authStatus, onClose, onAuthenticated }: AuthMo
       if (!res.ok) {
         throw new Error(data.error || 'Connexion refusée.');
       }
-      onAuthenticated(data.token, data.email, data.role, data.passwordExpiresAt ?? null);
+      onAuthenticated(
+        data.token,
+        data.email,
+        data.role,
+        data.passwordExpiresAt ?? null,
+        data.session ?? null
+      );
       resetAndClose();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Erreur de connexion.');
@@ -64,7 +78,7 @@ export function AuthModal({ open, authStatus, onClose, onAuthenticated }: AuthMo
             </h2>
             <p className="mt-1 text-xs text-slate-500">
               {isFirstRun
-                ? 'Définissez le compte administrateur principal qui gérera la liste blanche et les mots de passe 48h.'
+                ? 'Le login administrateur et son empreinte sécurisée seront enregistrés dans la base SQLite3 dès cette première connexion.'
                 : 'Utilisez votre adresse e-mail autorisée et le mot de passe temporaire (valide 48h) fourni par l’administrateur.'}
             </p>
           </div>
@@ -109,17 +123,29 @@ export function AuthModal({ open, authStatus, onClose, onAuthenticated }: AuthMo
             <label htmlFor="auth-password" className="block text-xs font-medium text-slate-700">
               {isFirstRun ? 'Mot de passe administrateur (8 caractères minimum)' : 'Mot de passe (validité 48h)'}
             </label>
-            <input
-              id="auth-password"
-              type="password"
-              required
-              minLength={isFirstRun ? 8 : 1}
-              autoComplete={isFirstRun ? 'new-password' : 'current-password'}
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-              placeholder="••••••••••••"
-              className="mt-1.5 w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-600/20"
-            />
+            <div className="relative mt-1.5">
+              <input
+                id="auth-password"
+                type={showPassword ? 'text' : 'password'}
+                required
+                minLength={isFirstRun ? 8 : 1}
+                autoComplete={isFirstRun ? 'new-password' : 'current-password'}
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                placeholder="••••••••••••"
+                className="w-full rounded-lg border border-slate-300 bg-white py-2.5 pl-3.5 pr-11 text-sm text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:outline-none focus:ring-2 focus:ring-blue-600/20"
+              />
+              <button
+                type="button"
+                onClick={() => setShowPassword((prev) => !prev)}
+                aria-label={showPassword ? 'Masquer le mot de passe' : 'Afficher le mot de passe'}
+                aria-pressed={showPassword}
+                title={showPassword ? 'Masquer le mot de passe' : 'Afficher le mot de passe'}
+                className="absolute right-2 top-1/2 -translate-y-1/2 rounded-md p-1.5 text-slate-500 transition-colors hover:bg-slate-100 hover:text-slate-800"
+              >
+                {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+              </button>
+            </div>
           </div>
 
           <div className="flex items-center justify-end gap-3 pt-2">
