@@ -695,9 +695,13 @@ export function initializeWorkspace(): void {
       fs.mkdirSync(path.dirname(target), { recursive: true });
       fs.writeFileSync(target, content, 'utf8');
     }
+  }
+
+  const indexPath = resolveSafeFilePath(CURRENT_DIR, 'index.html');
+  if (!fs.existsSync(indexPath)) {
     const list = listCurrentFiles();
     const indexHtml = buildGeneratedIndexHtml(list);
-    fs.writeFileSync(resolveSafeFilePath(CURRENT_DIR, 'index.html'), indexHtml, 'utf8');
+    fs.writeFileSync(indexPath, indexHtml, 'utf8');
   }
 }
 

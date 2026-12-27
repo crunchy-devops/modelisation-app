@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ChevronDown,
   ChevronRight,
@@ -70,6 +70,7 @@ export default function App() {
 
   // Auth state (Bearer token kept strictly in React memory — never in localStorage)
   const [bearerToken, setBearerToken] = useState<string>('');
+  const bearerTokenRef = useRef<string>('');
   const [authStatus, setAuthStatus] = useState<AuthStatus>({
     configured: false,
     authenticated: false,
@@ -122,13 +123,16 @@ export default function App() {
   }, [bearerToken]);
 
   const fetchAuthStatus = useCallback(async (tokenOverride?: string) => {
-    const token = tokenOverride !== undefined ? tokenOverride : bearerToken;
+    const token = tokenOverride !== undefined ? tokenOverride : bearerTokenRef.current;
     try {
       const res = await tracedFetch('/api/auth/status', {
         headers: token ? { Authorization: `Bearer ${token}` } : {},
       });
       if (res.ok) {
         const data = (await res.json()) as AuthStatus;
+        if (!token && bearerTokenRef.current) {
+          return;
+        }
         setAuthStatus(data);
       }
     } catch (err) {
@@ -137,7 +141,7 @@ export default function App() {
         'error'
       );
     }
-  }, [bearerToken, showNotice]);
+  }, [showNotice]);
 
   const fetchFiles = useCallback(
     async (tokenOverride?: string) => {
@@ -285,6 +289,14 @@ export default function App() {
       }
     })();
 
+    return () => {
+      active = false;
+    };
+    // Initial session status check must run strictly once on mount
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
     const handleOffline = () => {
       logClientErrorTrace('CONNECTION_DOWN', 'Browser lost network connectivity (offline event)');
       showNotice('Connexion réseau interrompue : impossible de joindre le serveur.', 'error');
@@ -296,7 +308,6 @@ export default function App() {
     window.addEventListener('online', handleOnline);
 
     return () => {
-      active = false;
       window.removeEventListener('offline', handleOffline);
       window.removeEventListener('online', handleOnline);
     };
@@ -820,7 +831,16 @@ export default function App() {
       method: 'POST',
       headers: authHeaders(),
     });
+    bearerTokenRef.current = '';
     setBearerToken('');
+    setAuthStatus((prev) => ({
+      ...prev,
+      authenticated: false,
+      email: undefined,
+      role: undefined,
+      passwordExpiresAt: undefined,
+      session: null,
+    }));
     setWhitelistEntries([]);
     setFiles([]);
     setArchives([]);
@@ -843,7 +863,17 @@ export default function App() {
     passwordExpiresAt: string | null,
     session?: SessionInfo | null
   ) => {
+    bearerTokenRef.current = token;
     setBearerToken(token);
+    setAuthStatus((prev) => ({
+      ...prev,
+      configured: true,
+      authenticated: true,
+      email,
+      role,
+      passwordExpiresAt,
+      session: session ?? prev.session ?? null,
+    }));
     setLoadingWorkspace(true);
     if (session?.isFirstLogin) {
       setSessionDetailsOpen(true);
@@ -864,7 +894,7 @@ export default function App() {
           setActiveView('preview');
         }
       }
-      await Promise.all(tasks);
+      await Promise.allSettled(tasks);
       setPreviewPage('index.html');
       setSelectedFile('index.html');
       setPreviewVersion(Date.now());
