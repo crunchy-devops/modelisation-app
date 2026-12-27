@@ -27,6 +27,8 @@ import {
   softDeleteComment,
   updateComment,
 } from './server/commentsDb.ts';
+import { installProcessErrorHandlers, isSqliteError, logErrorTrace } from './server/errorLogger.ts';
+import { checkSqliteHealth, startHealthWatchdog } from './server/sqliteDb.ts';
 import {
   commitLocal,
   ensureGitRepository,
@@ -141,6 +143,7 @@ function collectDeployStackFiles(): Array<{ path: string; category: string; lang
 }
 
 async function startServer(): Promise<void> {
+  installProcessErrorHandlers();
   initializeWorkspace();
   ensureGitRepository();
   initializeCommentsDatabase();
@@ -158,20 +161,83 @@ async function startServer(): Promise<void> {
   app.set('trust proxy', 1);
   app.use(express.json({ limit: '150mb' }));
 
+  // Trace dropped connections, slow/stalled API requests, and unexpected 5xx SQLite failures
+  app.use('/api', (req: Request, res: Response, next: NextFunction) => {
+    const startedAt = Date.now();
+    const safePath = req.path;
+
+    req.on('aborted', () => {
+      if (!res.writableEnded) {
+        logErrorTrace(
+          'CONNECTION_DOWN',
+          `Client connection aborted before response completed (${req.method} ${safePath})`,
+          new Error('HTTP connection aborted by peer'),
+          { method: req.method, path: safePath, durationMs: Date.now() - startedAt }
+        );
+      }
+    });
+
+    const slowTimer = setTimeout(() => {
+      if (!res.writableEnded) {
+        logErrorTrace(
+          'CONTAINER_UNRESPONSIVE',
+          `API request exceeded 25s without completing (${req.method} ${safePath})`,
+          new Error('API request timeout threshold reached'),
+          { method: req.method, path: safePath, durationMs: Date.now() - startedAt }
+        );
+      }
+    }, 25000);
+    slowTimer.unref();
+
+    res.on('finish', () => clearTimeout(slowTimer));
+    res.on('close', () => clearTimeout(slowTimer));
+    next();
+  });
+
+  // --- Health & Readiness Probe (SQLite3 + Container Liveness) ---
+  app.get('/api/health', (_req: Request, res: Response) => {
+    const sqlite = checkSqliteHealth();
+    if (!sqlite.ok) {
+      res.status(503).json({
+        ok: false,
+        sqlite: 'down',
+        error: 'Base de données SQLite3 indisponible.',
+        timestamp: new Date().toISOString(),
+      });
+      return;
+    }
+    res.json({
+      ok: true,
+      sqlite: 'up',
+      latencyMs: sqlite.latencyMs,
+      timestamp: new Date().toISOString(),
+    });
+  });
+
   // --- Whitelist & 48-Hour Password Authentication Routes ---
   app.get('/api/auth/status', (req: Request, res: Response) => {
-    const summary = getAuthConfigSummary();
-    const token = extractBearerToken(req);
-    const session = verifySessionToken(token);
-    res.json({
-      configured: summary.configured,
-      authenticated: Boolean(session),
-      email: session?.email,
-      role: session?.role,
-      passwordExpiresAt: session?.passwordExpiresAt ?? null,
-      whitelistCount: session?.role === 'admin' ? summary.whitelistCount : 0,
-      session: session?.sessionInfo ?? null,
-    });
+    try {
+      const summary = getAuthConfigSummary();
+      const token = extractBearerToken(req);
+      const session = verifySessionToken(token);
+      res.json({
+        configured: summary.configured,
+        authenticated: Boolean(session),
+        email: session?.email,
+        role: session?.role,
+        passwordExpiresAt: session?.passwordExpiresAt ?? null,
+        whitelistCount: session?.role === 'admin' ? summary.whitelistCount : 0,
+        session: session?.sessionInfo ?? null,
+      });
+    } catch (err) {
+      logErrorTrace(
+        isSqliteError(err) ? 'SQLITE_ERROR' : 'SERVER_ERROR',
+        'Failed to read authentication status',
+        err,
+        { route: '/api/auth/status' }
+      );
+      res.status(503).json({ error: 'Base SQLite3 ou service d’authentification indisponible.' });
+    }
   });
 
   app.post('/api/auth/setup', (req: Request, res: Response) => {
@@ -736,13 +802,52 @@ async function startServer(): Promise<void> {
     });
   }
 
+  // Global Express error handler with SQLite & server trace classification
+  app.use((err: unknown, req: Request, res: Response, _next: NextFunction) => {
+    const sqliteFailure = isSqliteError(err);
+    logErrorTrace(
+      sqliteFailure ? 'SQLITE_ERROR' : 'SERVER_ERROR',
+      `Unhandled Express route error (${req.method} ${req.path})`,
+      err,
+      { method: req.method, path: req.path }
+    );
+    if (!res.headersSent) {
+      res.status(sqliteFailure ? 503 : 500).json({
+        error: sqliteFailure
+          ? 'Erreur de base de données SQLite3. Consultez les logs serveur.'
+          : 'Erreur interne du serveur.',
+      });
+    }
+  });
+
   const PORT = Number(process.env.PORT) || 3000;
-  app.listen(PORT, '0.0.0.0', () => {
+  const httpServer = app.listen(PORT, '0.0.0.0', () => {
     console.log(`modelisation-app server running on http://0.0.0.0:${PORT}`);
+    startHealthWatchdog(30000);
+  });
+
+  httpServer.on('error', (err) => {
+    logErrorTrace(
+      'CONNECTION_DOWN',
+      `HTTP server socket error on port ${PORT}`,
+      err,
+      { port: PORT }
+    );
+  });
+
+  httpServer.on('clientError', (err, socket) => {
+    logErrorTrace('CONNECTION_DOWN', 'Low-level HTTP client socket error', err);
+    if (socket.writable) {
+      socket.end('HTTP/1.1 400 Bad Request\r\n\r\n');
+    }
   });
 }
 
 startServer().catch((err) => {
-  console.error('Failed to start server:', err);
+  logErrorTrace(
+    isSqliteError(err) ? 'SQLITE_ERROR' : 'CONTAINER_UNRESPONSIVE',
+    'Fatal error during server startup',
+    err
+  );
   process.exit(1);
 });

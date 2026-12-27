@@ -47,6 +47,7 @@ import type {
   WhitelistEntry,
   WorkspaceFileSummary,
 } from './types';
+import { logClientErrorTrace, tracedFetch } from './utils/errorTrace';
 
 type ActiveView = 'preview' | 'editor' | 'comments' | 'archives' | 'access' | 'deploy';
 type FileFilter = 'all' | 'html' | 'css' | 'media';
@@ -122,14 +123,21 @@ export default function App() {
 
   const fetchAuthStatus = useCallback(async (tokenOverride?: string) => {
     const token = tokenOverride !== undefined ? tokenOverride : bearerToken;
-    const res = await fetch('/api/auth/status', {
-      headers: token ? { Authorization: `Bearer ${token}` } : {},
-    });
-    if (res.ok) {
-      const data = (await res.json()) as AuthStatus;
-      setAuthStatus(data);
+    try {
+      const res = await tracedFetch('/api/auth/status', {
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+      });
+      if (res.ok) {
+        const data = (await res.json()) as AuthStatus;
+        setAuthStatus(data);
+      }
+    } catch (err) {
+      showNotice(
+        err instanceof Error ? err.message : 'Connexion au serveur indisponible.',
+        'error'
+      );
     }
-  }, [bearerToken]);
+  }, [bearerToken, showNotice]);
 
   const fetchFiles = useCallback(
     async (tokenOverride?: string) => {
@@ -138,7 +146,7 @@ export default function App() {
         setFiles([]);
         return;
       }
-      const res = await fetch('/api/files', {
+      const res = await tracedFetch('/api/files', {
         headers: { Authorization: `Bearer ${token}` },
       });
       if (res.ok) {
@@ -276,10 +284,23 @@ export default function App() {
         }
       }
     })();
+
+    const handleOffline = () => {
+      logClientErrorTrace('CONNECTION_DOWN', 'Browser lost network connectivity (offline event)');
+      showNotice('Connexion réseau interrompue : impossible de joindre le serveur.', 'error');
+    };
+    const handleOnline = () => {
+      void fetchAuthStatus();
+    };
+    window.addEventListener('offline', handleOffline);
+    window.addEventListener('online', handleOnline);
+
     return () => {
       active = false;
+      window.removeEventListener('offline', handleOffline);
+      window.removeEventListener('online', handleOnline);
     };
-  }, [fetchAuthStatus]);
+  }, [fetchAuthStatus, showNotice]);
 
   const filteredFiles = useMemo(() => {
     return files.filter((file) => {
@@ -479,8 +500,9 @@ export default function App() {
         totalFiles: payload.files.length,
       });
 
-      const res = await fetch('/api/files/import', {
+      const res = await tracedFetch('/api/files/import', {
         method: 'POST',
+        timeoutMs: 60000,
         headers: {
           'Content-Type': 'application/json',
           ...authHeaders(),

@@ -1,6 +1,7 @@
 import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
+import { isSqliteError, logErrorTrace } from './errorLogger.ts';
 import { getSqliteDb } from './sqliteDb.ts';
 
 export type UserRole = 'admin' | 'member';
@@ -574,7 +575,10 @@ export function verifySessionToken(token: string | undefined): VerifiedSession |
       passwordExpiresAt: entry.passwordExpiresAt,
       sessionInfo: buildPublicSessionInfo(fullPayload, entry, entry.loginCount <= 1),
     };
-  } catch {
+  } catch (err) {
+    if (isSqliteError(err)) {
+      logErrorTrace('SQLITE_ERROR', 'SQLite3 failure while verifying session token', err);
+    }
     return null;
   }
 }
@@ -589,8 +593,10 @@ export function revokeSessionToken(token: string | undefined): void {
         new Date().toISOString(),
         hashNonce(payload.nonce)
       );
-    } catch {
-      // Ignore DB update error on revocation
+    } catch (err) {
+      logErrorTrace('SQLITE_ERROR', 'SQLite3 failure while revoking session token', err, {
+        sessionId: payload.sid,
+      });
     }
   }
 }

@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Eye, EyeOff, KeyRound, ShieldCheck, X } from 'lucide-react';
 import type { AuthStatus, SessionInfo, UserRole } from '../types';
+import { tracedFetch } from '../utils/errorTrace';
 
 interface AuthModalProps {
   open: boolean;
@@ -39,7 +40,7 @@ export function AuthModal({ open, authStatus, onClose, onAuthenticated }: AuthMo
     setLoading(true);
     try {
       const endpoint = isFirstRun ? '/api/auth/setup' : '/api/auth/login';
-      const res = await fetch(endpoint, {
+      const res = await tracedFetch(endpoint, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ email, password }),

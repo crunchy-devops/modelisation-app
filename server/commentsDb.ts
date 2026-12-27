@@ -9,6 +9,7 @@ import {
   UserRole,
 } from './auth.ts';
 import { BACKUPS_DIR, DB_PATH, getSqliteDb } from './sqliteDb.ts';
+import { logErrorTrace } from './errorLogger.ts';
 import { isValidFilename } from './storage.ts';
 
 export type CommentStatus = 'active' | 'resolved' | 'deleted';
@@ -328,7 +329,9 @@ export async function ensureDailyBackup(): Promise<void> {
   try {
     await runSqliteBackup('daily_auto');
   } catch (err) {
-    console.error('[commentsDb] Daily backup error:', err);
+    logErrorTrace('SQLITE_ERROR', 'Daily automatic SQLite3 backup failed', err, {
+      expectedFilename,
+    });
   }
 }
 

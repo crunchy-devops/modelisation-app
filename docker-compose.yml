@@ -12,21 +12,16 @@ services:
       - SESSION_SECRET=${SESSION_SECRET}
       - ADMIN_EMAIL=${ADMIN_EMAIL:-}
       - ADMIN_PASSWORD=${ADMIN_PASSWORD:-}
+      - NGROK_CHECK_URL=http://ngrok:4040/api/tunnels
     expose:
       # Accessible uniquement sur le réseau interne Docker (aucun port hôte 3000 réservé)
       - "3000"
     volumes:
-      # Persiste current/.git, .auth/whitelist.json, .db/comments.sqlite3 et .db/backups/
+      # Persiste current/.git, .auth/whitelist.json, .db/comments.sqlite3, .db/error-traces.log et .db/backups/
       # Le suffixe :Z applique le contexte SELinux requis sur AlmaLinux 10
       - ./workspace:/app/workspace:Z
     healthcheck:
-      test:
-        [
-          "CMD",
-          "node",
-          "-e",
-          "fetch('http://127.0.0.1:3000/api/auth/status').then(r => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"
-        ]
+      test: ["CMD", "node", "server/healthcheck.mjs"]
       interval: 15s
       timeout: 5s
       retries: 5
