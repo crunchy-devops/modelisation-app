@@ -72,10 +72,15 @@ function buildAuthHeaders(token: string): Record<string, string> {
 }
 
 function apiFetch(input: string, init?: RequestInit): Promise<Response> {
+  const headers = new Headers(init?.headers || {});
+  if (!headers.has('X-Requested-With')) {
+    headers.set('X-Requested-With', 'XMLHttpRequest');
+  }
   return fetch(input, {
     credentials: 'include',
     cache: 'no-store',
     ...init,
+    headers,
   });
 }
 
@@ -709,26 +714,168 @@ export default function App() {
     );
   };
 
-  const handleAddOrRenewWhitelist = async (
-    email: string,
-    password?: string
-  ): Promise<{ entry: WhitelistEntry; issuedPassword: string } | null> => {
+  const handleInviteWhitelistMember = async (
+    email: string
+  ): Promise<{ entry: WhitelistEntry; inviteCode: string; inviteExpiresAt: string } | null> => {
     const res = await apiFetch('/api/auth/whitelist', {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
         ...authHeaders(),
       },
-      body: JSON.stringify({ email, password }),
+      body: JSON.stringify({ email }),
     });
     const data = await res.json();
     if (!res.ok) {
-      showNotice(data.error || 'Impossible de mettre à jour la liste blanche.', 'error');
+      showNotice(data.error || 'Impossible de créer l’invitation 2FA.', 'error');
       return null;
     }
     await Promise.all([fetchWhitelist(), fetchAuthStatus()]);
-    showNotice(`Accès 48h attribué à ${data.entry.email}.`);
-    return data as { entry: WhitelistEntry; issuedPassword: string };
+    showNotice(`Invitation 2FA générée pour ${data.entry.email}.`);
+    return data as { entry: WhitelistEntry; inviteCode: string; inviteExpiresAt: string };
+  };
+
+  const handleResetMember2fa = async (
+    email: string
+  ): Promise<{ entry: WhitelistEntry; inviteCode: string; inviteExpiresAt: string } | null> => {
+    const res = await apiFetch(`/api/auth/whitelist/${encodeURIComponent(email)}/reset-2fa`, {
+      method: 'POST',
+      headers: authHeaders(),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      showNotice(data.error || 'Impossible de réinitialiser la 2FA.', 'error');
+      return null;
+    }
+    await Promise.all([fetchWhitelist(), fetchAuthStatus()]);
+    showNotice(`2FA réinitialisée pour ${data.entry.email} · nouveau code d’activation généré.`);
+    return data as { entry: WhitelistEntry; inviteCode: string; inviteExpiresAt: string };
+  };
+
+  const handleStartAdmin2fa = async () => {
+    const res = await apiFetch('/api/auth/2fa/admin/setup', {
+      method: 'POST',
+      headers: authHeaders(),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      showNotice(data.error || 'Impossible de préparer la 2FA administrateur.', 'error');
+      return null;
+    }
+    return data as {
+      setupToken: string;
+      email: string;
+      manualSecret: string;
+      otpAuthUri: string;
+      qrCodeDataUrl: string;
+    };
+  };
+
+  const handleConfirmAdmin2fa = async (
+    setupToken: string,
+    code: string
+  ): Promise<string[] | null> => {
+    const res = await apiFetch('/api/auth/2fa/admin/confirm', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...authHeaders(),
+      },
+      body: JSON.stringify({ setupToken, code }),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      showNotice(data.error || 'Code 2FA invalide.', 'error');
+      return null;
+    }
+    if (Array.isArray(data.entries)) {
+      setWhitelistEntries(data.entries);
+    }
+    await fetchAuthStatus();
+    showNotice('Double authentification 2FA activée sur votre compte administrateur.');
+    return (data.recoveryCodes || []) as string[];
+  };
+
+  const handleDisableAdmin2fa = async (
+    password: string,
+    code: string,
+    useRecoveryCode: boolean
+  ): Promise<boolean> => {
+    const res = await apiFetch('/api/auth/2fa/admin/disable', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        ...authHeaders(),
+      },
+      body: JSON.stringify({ password, code, useRecoveryCode }),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      showNotice(data.error || 'Impossible de désactiver la 2FA administrateur.', 'error');
+      return false;
+    }
+    if (Array.isArray(data.entries)) {
+      setWhitelistEntries(data.entries);
+    }
+    await fetchAuthStatus();
+    showNotice('Double authentification 2FA désactivée sur le compte administrateur.');
+    return true;
+  };
+
+  const handleForcePasswordRotation = async (email: string) => {
+    const res = await apiFetch(
+      `/api/auth/whitelist/${encodeURIComponent(email)}/force-rotation`,
+      {
+        method: 'POST',
+        headers: authHeaders(),
+      }
+    );
+    const data = await res.json();
+    if (!res.ok) {
+      showNotice(data.error || 'Impossible de forcer la rotation du mot de passe.', 'error');
+      return;
+    }
+    if (Array.isArray(data.entries)) {
+      setWhitelistEntries(data.entries);
+    }
+    showNotice(`Rotation du mot de passe imposée pour ${email} dès sa prochaine connexion.`);
+  };
+
+  const handleRotateOwnPassword = async (
+    currentPassword: string,
+    newPassword: string
+  ): Promise<boolean> => {
+    try {
+      const res = await tracedFetch('/api/auth/password/rotate', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...authHeaders(),
+        },
+        body: JSON.stringify({ currentPassword, newPassword }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        showNotice(data.error || 'Impossible de renouveler votre mot de passe.', 'error');
+        return false;
+      }
+      if (data.token) {
+        bearerTokenRef.current = data.token;
+        setBearerToken(data.token);
+      }
+      await fetchAuthStatus(data.token || bearerTokenRef.current);
+      if (authStatus.role === 'admin') {
+        await fetchWhitelist(data.token || bearerTokenRef.current);
+      }
+      showNotice('Mot de passe renouvelé avec succès (valide pour les 30 prochains jours).');
+      return true;
+    } catch (err) {
+      showNotice(
+        err instanceof Error ? err.message : 'Erreur lors de la rotation du mot de passe.',
+        'error'
+      );
+      return false;
+    }
   };
 
   const handleUpdateAdminWhitelist = async (
@@ -972,10 +1119,7 @@ export default function App() {
             : `Connecté en tant qu’administrateur (${email}).`
         );
       } else {
-        const expText = passwordExpiresAt
-          ? ` · accès valide jusqu’au ${new Intl.DateTimeFormat('fr-FR', { dateStyle: 'short', timeStyle: 'short' }).format(new Date(passwordExpiresAt))}`
-          : '';
-        showNotice(`Connecté via liste blanche (${email}${expText}) · consultation et commentaires autorisés.`);
+        showNotice(`Connecté avec 2FA TOTP (${email}) · consultation et commentaires autorisés.`);
       }
     } finally {
       setLoadingWorkspace(false);
@@ -1064,7 +1208,11 @@ export default function App() {
                   />
                   <span className="truncate font-medium text-slate-900">{authStatus.email}</span>
                   <span className="shrink-0 text-[11px] font-semibold text-slate-500">
-                    {isAdmin ? 'Admin' : '48h'}
+                    {isAdmin
+                      ? authStatus.session?.twoFactorEnabled
+                        ? 'Admin · 2FA'
+                        : 'Admin'
+                      : '2FA'}
                   </span>
                 </button>
                 <button
@@ -1122,6 +1270,7 @@ export default function App() {
           detailsOpen={sessionDetailsOpen}
           onToggleDetails={() => setSessionDetailsOpen((prev) => !prev)}
           onRequireAuth={() => setAuthModalOpen(true)}
+          onRotateOwnPassword={handleRotateOwnPassword}
         />
 
         {notice && (
@@ -1690,8 +1839,13 @@ export default function App() {
             authStatus={authStatus}
             entries={whitelistEntries}
             onRequireAuth={() => setAuthModalOpen(true)}
-            onAddOrRenew={handleAddOrRenewWhitelist}
+            onInviteMember={handleInviteWhitelistMember}
+            onResetMember2fa={handleResetMember2fa}
+            onForcePasswordRotation={handleForcePasswordRotation}
             onUpdateAdmin={handleUpdateAdminWhitelist}
+            onStartAdmin2fa={handleStartAdmin2fa}
+            onConfirmAdmin2fa={handleConfirmAdmin2fa}
+            onDisableAdmin2fa={handleDisableAdmin2fa}
             onRemove={handleRemoveWhitelist}
           />
         ) : isAdmin ? (

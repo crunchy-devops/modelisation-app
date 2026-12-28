@@ -468,9 +468,10 @@ function formatDateShort(iso: string | null): string {
 
 function formatAccessNote(comment: CommentRecord): string {
   if (comment.authorAccessStatus === 'admin') return 'Administrateur';
-  if (comment.authorAccessStatus === 'expired') return 'Mot de passe 48h expiré · historique conservé';
-  if (comment.authorAccessStatus === 'revoked') return 'Accès expiré · historique conservé';
-  return 'Accès 48h actif';
+  if (comment.authorAccessStatus === 'expired' || comment.authorAccessStatus === 'revoked') {
+    return 'Accès retiré · historique conservé';
+  }
+  return 'Accès 2FA actif';
 }
 
 function formatHistoryAction(action: CommentHistoryRecord['action']): string {
@@ -891,7 +892,7 @@ export function CommentHoverOverlay({
             {!authStatus.authenticated ? (
               <div className="mt-3 space-y-2.5">
                 <p className="text-xs text-slate-600">
-                  Connectez-vous avec votre accès en liste blanche (48h) pour enregistrer un commentaire dans la base SQLite3.
+                  Connectez-vous avec votre compte autorisé (2FA) pour enregistrer un commentaire dans la base SQLite3.
                 </p>
                 <button
                   type="button"
@@ -915,7 +916,7 @@ export function CommentHoverOverlay({
                 />
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-[11px] text-slate-500">
-                    Conservé même après expiration 48h
+                    Historique conservé dans SQLite3
                   </span>
                   <div className="flex items-center gap-2">
                     <button

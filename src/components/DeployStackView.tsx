@@ -59,7 +59,7 @@ export function DeployStackView({ stackFiles }: DeployStackViewProps) {
         </h1>
         <p className="mt-1.5 max-w-3xl text-sm text-slate-600">
           Tous les fichiers de déploiement sont générés dans le dépôt <code className="font-mono text-xs">deploy/</code> :
-          API Go avec connexion par liste blanche (mots de passe 48h) et historique Git local, interface Vue.js 3, orchestration
+          API Go avec authentification 2FA (TOTP) et historique Git local, interface Vue.js 3, orchestration
           Docker Compose, protection IPS CrowdSec + Bouncer et certificats automatiques Let&apos;s Encrypt via Traefik v3.
         </p>
       </div>
@@ -78,7 +78,7 @@ export function DeployStackView({ stackFiles }: DeployStackViewProps) {
             <tr>
               <td className="px-4 py-3 font-medium text-slate-900">Backend API</td>
               <td className="px-4 py-3 text-slate-600">Go 1.23 (Alpine + Git)</td>
-              <td className="px-4 py-3 text-slate-600">Répertoire HTML/CSS/médias, commits Git locaux &amp; liste blanche 48h</td>
+              <td className="px-4 py-3 text-slate-600">Répertoire HTML/CSS/médias, commits Git locaux &amp; authentification 2FA</td>
               <td className="px-4 py-3 font-mono text-slate-700">deploy/backend/main.go</td>
             </tr>
             <tr>

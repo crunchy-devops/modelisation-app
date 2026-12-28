@@ -1,6 +1,6 @@
 # Guide d'installation sur une VM GCP AlmaLinux 10 avec Docker Compose, ngrok (HTTPS) et CrowdSec
 
-Ce guide explique comment dimensionner, créer et déployer **modelisation-app** (navigateur multi-panneaux, import jusqu'à 5 000 fichiers, historique Git local, liste blanche 48 h et base SQLite3 de commentaires avec sauvegardes quotidiennes) sur une VM **AlmaLinux 10** dans **Google Compute Engine (GCP)** à l'aide de **`docker-compose.yml`** (application + tunnel HTTPS **ngrok**) et **CrowdSec**.
+Ce guide explique comment dimensionner, créer et déployer **modelisation-app** (navigateur multi-panneaux, import jusqu'à 5 000 fichiers, historique Git local, authentification **2FA TOTP** avec invitations à usage unique, rotation mensuelle des mots de passe tous les 30 jours et base SQLite3 avec sauvegardes quotidiennes) sur une VM **AlmaLinux 10** dans **Google Compute Engine (GCP)** à l'aide de **`docker-compose.yml`** (application + tunnel HTTPS **ngrok**) et **CrowdSec**.
 
 > **Avantages :** aucun port entrant HTTP/HTTPS (80/443/3000) à ouvrir sur le pare-feu GCP, aucune IP publique statique à réserver, aucune installation manuelle de Node.js sur l'hôte — tout tourne dans des conteneurs isolés avec persistance sur `./workspace`.
 
@@ -110,7 +110,8 @@ SESSION_KEY=$(openssl rand -hex 32)
 cat <<EOF > /opt/modelisation-app/.env
 SESSION_SECRET=${SESSION_KEY}
 ADMIN_EMAIL=votre-email-admin@domaine.fr
-ADMIN_PASSWORD=CHANGEZ_CE_MOT_DE_PASSE_FORT
+ADMIN_PASSWORD=CHANGEZ_CE_MOT_DE_PASSE_FORT_123
+PASSWORD_ROTATION_DAYS=30
 NGROK_AUTHTOKEN=COLLEZ_VOTRE_NGROK_AUTHTOKEN_ICI
 NGROK_DOMAIN=votre-app.ngrok-free.app
 EOF
@@ -118,9 +119,10 @@ EOF
 chmod 600 /opt/modelisation-app/.env
 ```
 
-> **Note :**
-> - `ADMIN_EMAIL` reste strictement côté serveur et n'est jamais visible des autres utilisateurs.
-> - Si `ADMIN_PASSWORD` est laissé vide, vous pouvez définir le mot de passe administrateur directement depuis l'interface au premier lancement.
+> **Important :**
+> - `ADMIN_EMAIL` reste strictement côté serveur et n'est jamais exposé aux visiteurs non connectés.
+> - `ADMIN_PASSWORD` doit contenir au moins **8 caractères avec au moins une lettre et un chiffre**.
+> - `PASSWORD_ROTATION_DAYS=30` active la rotation mensuelle obligatoire du mot de passe (modifiable entre `1` et `365` jours).
 
 ### 4.4 Lancer les conteneurs (`modelisation-app` + `ngrok`)
 
@@ -149,16 +151,61 @@ curl -fsS "https://$(grep '^NGROK_DOMAIN=' .env | cut -d= -f2)/api/auth/status"
 
 ---
 
-## 5. Sécurité réseau (`firewalld` + SELinux + CrowdSec)
+## 5. Premier accès Administrateur (installation from scratch), 2FA et invitations
+
+Lors d'une installation vierge (base SQLite3 neuve dans `workspace/.db/comments.sqlite3`), il existe **deux méthodes** pour prendre la main côté administrateur :
+
+### Option A — Recommandée : pré-provisioning automatique via `.env`
+1. Renseignez **`ADMIN_EMAIL`** et **`ADMIN_PASSWORD`** dans `/opt/modelisation-app/.env` avant de lancer `docker compose up -d`.
+2. Au démarrage, le serveur crée automatiquement le compte administrateur dans SQLite3 avec le rôle `admin`.
+3. Ouvrez `https://<votre-domaine>` dans votre navigateur et connectez-vous directement avec `ADMIN_EMAIL` et `ADMIN_PASSWORD`.
+4. Vous arrivez immédiatement sur l'interface administrateur avec accès complet aux onglets **Importer**, **Accès**, **Historique** et à l'édition.
+
+### Option B — Initialisation interactive depuis l'écran de premier lancement
+1. Renseignez **`ADMIN_EMAIL`** dans `.env` mais laissez **`ADMIN_PASSWORD=` vide**.
+2. Au premier accès dans le navigateur, l'application détecte qu'aucun administrateur n'est encore enregistré (`configured: false`) et affiche l'écran d'initialisation administrateur.
+3. Saisissez **exactement** l'adresse définie dans `ADMIN_EMAIL` et choisissez votre mot de passe initial (8+ caractères, lettre + chiffre) : le compte est créé et votre session administrateur est ouverte.
+
+> **Remarque :** si `ADMIN_EMAIL` n'est pas défini dans `.env`, l'adresse autorisée par défaut pour cette initialisation unique est `hmeftah@system-dev.io`. En production, définissez toujours explicitement votre propre `ADMIN_EMAIL` dans `.env`.
+
+### Étapes immédiates après votre première connexion administrateur
+1. **Activer la 2FA TOTP sur le compte administrateur** :
+   - Ouvrez l'onglet **Accès**.
+   - Sur la ligne **Administrateur**, cliquez sur **Activer 2FA**.
+   - Scannez le QR code (Google Authenticator, Microsoft Authenticator, Authy ou 1Password), validez avec le code à 6 chiffres et **conservez précieusement vos 6 codes de secours**.
+2. **Inviter des collaborateurs (enrôlement 2FA autonome)** :
+   - Dans l'onglet **Accès**, saisissez l'adresse e-mail professionnelle d'un collaborateur puis cliquez sur **Créer une invitation 2FA**.
+   - Cliquez sur **Copier le lien** ou **Copier l'invitation** pour transmettre le code d'invitation à usage unique (valide **7 jours**, affiché une seule fois).
+   - Le collaborateur ouvre le lien, choisit son mot de passe personnel, scanne son QR code 2FA et valide son code à 6 chiffres. Le code d'invitation est alors définitivement détruit.
+   - En cas d'expiration, de perte ou de changement de téléphone, utilisez **Nouveau lien 2FA** ou **Réinitialiser 2FA** sur sa ligne.
+3. **Importer votre première modélisation Visual Paradigm** :
+   - Ouvrez l'onglet **Importer**, sélectionnez votre dossier ou archive ZIP exportée de Visual Paradigm (avec `index.html`), puis lancez l'import.
+
+### Rotation mensuelle des mots de passe & récupération admin
+- Tous les comptes (administrateur et membres) doivent renouveler leur mot de passe tous les **30 jours** (`PASSWORD_ROTATION_DAYS`), sans réutiliser les 5 derniers mots de passe.
+- Lorsque vous renouvelez le mot de passe administrateur depuis l'application, il est **conservé après redémarrage du conteneur** (l'ancien `ADMIN_PASSWORD` dans `.env` n'écrase pas votre nouveau mot de passe).
+- **En cas de perte du mot de passe administrateur** : modifiez `ADMIN_PASSWORD` avec une nouvelle valeur dans `/opt/modelisation-app/.env` puis exécutez `docker compose up -d` — le serveur détecte le changement dans `.env`, met à jour le mot de passe administrateur et révoque les anciennes sessions.
+
+---
+
+## 6. Sécurité réseau (`firewalld` + SELinux + CrowdSec)
 
 Sur AlmaLinux 10, conservez **SELinux en mode `Enforcing`** (géré automatiquement par le drapeau `:Z` dans `docker-compose.yml`) et vérifiez que `firewalld` n'autorise que **SSH** (aucun port 80, 443 ou 3000 ouvert en entrée grâce à ngrok) :
 
 ```bash
+# Installer firewalld (absent sur certaines images cloud minimales d'AlmaLinux 10)
+sudo dnf install -y firewalld
 sudo systemctl enable --now firewalld
+
+# Garantir l'accès SSH, retirer cockpit et recharger
+sudo firewall-cmd --permanent --add-service=ssh
 sudo firewall-cmd --permanent --remove-service=cockpit 2>/dev/null || true
 sudo firewall-cmd --reload
 sudo firewall-cmd --list-all
 getenforce
+
+# Recharger Docker après l'activation initiale de firewalld pour restaurer les règles NAT/bridge
+sudo systemctl restart docker
 ```
 
 ### Installer CrowdSec et le bouncer nftables
@@ -186,16 +233,17 @@ sudo cscli decisions list
 
 ---
 
-## 6. Données persistantes et sauvegardes hors-VM (recommandé)
+## 7. Données persistantes et sauvegardes hors-VM (recommandé)
 
 Toutes les données applicatives sont montées sur l'hôte dans `/opt/modelisation-app/workspace/` et survivent aux redémarrages et reconstructions Docker :
 
 | Chemin sur l'hôte | Contenu |
 | --- | --- |
 | `workspace/modelisation/current/` | Fichiers HTML/CSS/JS/PNG/SWF actifs + dépôt `.git` (historique des versions & `git diff`) |
-| `workspace/.auth/whitelist.json` | Compte administrateur et liste blanche hachée (mots de passe 48 h) |
-| `workspace/.db/comments.sqlite3` | Base SQLite3 centralisée des commentaires et de leur historique complet |
+| `workspace/.db/comments.sqlite3` | Base SQLite3 centralisée : comptes admin/membres, secrets TOTP chiffrés, historique des mots de passe, sessions et commentaires |
 | `workspace/.db/backups/` | Sauvegardes quotidiennes automatiques SQLite3 (`comments-YYYY-MM-DD.sqlite3`, rétention 30 jours) |
+| `workspace/.db/error-traces.log` | Journal des traces d'erreur (SQLite3, connexions, santé conteneur/ngrok) |
+| `workspace/.auth/whitelist.json` | Miroir sanitaire des comptes autorisés (sans mots de passe ni secrets TOTP) |
 
 ### Sauvegarde quotidienne vers Google Cloud Storage (GCS)
 
@@ -215,7 +263,7 @@ Activez également un **Snapshot schedule** quotidien sur le disque de la VM dan
 
 ---
 
-## 7. Exploitation, mise à jour et journaux
+## 8. Exploitation, mise à jour et journaux
 
 ```bash
 cd /opt/modelisation-app

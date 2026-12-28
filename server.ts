@@ -4,18 +4,29 @@ import fs from 'fs';
 import path from 'path';
 import { createServer as createViteServer } from 'vite';
 import {
+  confirmAdminTwoFactorEnrollment,
+  confirmMemberEnrollment,
+  disableAdminTwoFactor,
+  forceMemberPasswordRotation,
   getAuthConfigSummary,
+  inviteWhitelistMember,
   listWhitelistEntries,
   loginWithWhitelist,
+  RateLimitError,
   removeWhitelistMember,
+  resetMemberTwoFactor,
   revokeSessionToken,
+  rotateOwnPassword,
+  rotatePasswordWithToken,
   SessionPayload,
   setupAdminAccount,
+  startAdminTwoFactorEnrollment,
+  startMemberEnrollment,
   syncAdminFromEnv,
   updateAdminWhitelistAccount,
-  upsertWhitelistMember,
   verifySessionToken,
   verifySessionTokenWithReason,
+  verifyTwoFactorLogin,
 } from './server/auth.ts';
 import {
   createComment,
@@ -140,7 +151,7 @@ function requireWhitelistAuth(req: AuthenticatedRequest, res: Response, next: Ne
   const payload = verifySessionToken(token);
   if (!payload) {
     res.status(401).json({
-      error: 'Connexion par liste blanche requise (ou mot de passe 48h expiré).',
+      error: 'Authentification requise (session expirée ou non connectée).',
     });
     return;
   }
@@ -269,6 +280,32 @@ async function startServer(): Promise<void> {
 
     res.on('finish', () => clearTimeout(slowTimer));
     res.on('close', () => clearTimeout(slowTimer));
+
+    // CSRF defense-in-depth for cookie-authenticated state-changing requests
+    if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(req.method)) {
+      const originHeader = req.headers.origin;
+      const hasExplicitHeader =
+        Boolean(req.headers.authorization) ||
+        Boolean(req.headers['x-session-token']) ||
+        Boolean(req.headers['x-requested-with']);
+      if (originHeader && !hasExplicitHeader && extractCookieToken(req)) {
+        try {
+          const originHost = new URL(originHeader).host.toLowerCase();
+          const expectedHost = String(req.headers['x-forwarded-host'] || req.headers.host || '')
+            .split(',')[0]
+            .trim()
+            .toLowerCase();
+          if (expectedHost && originHost !== expectedHost) {
+            res.status(403).json({ error: 'Origine de requête non autorisée.' });
+            return;
+          }
+        } catch {
+          res.status(403).json({ error: 'En-tête Origin invalide.' });
+          return;
+        }
+      }
+    }
+
     next();
   });
 
@@ -346,14 +383,50 @@ async function startServer(): Promise<void> {
     }
   });
 
-  app.post('/api/auth/login', (req: Request, res: Response) => {
+  app.post('/api/auth/login', async (req: Request, res: Response) => {
     try {
       const { email, password } = req.body as { email?: string; password?: string };
       if (typeof email !== 'string' || typeof password !== 'string') {
         res.status(400).json({ error: 'Adresse e-mail et mot de passe requis.' });
         return;
       }
-      const result = loginWithWhitelist(email, password);
+      const result = await loginWithWhitelist(email, password);
+      if (result.kind === 'requires_2fa') {
+        res.json({
+          authenticated: false,
+          requiresTwoFactor: true,
+          email: result.email,
+          role: result.role,
+          challengeToken: result.challengeToken,
+          recoveryCodesRemaining: result.recoveryCodesRemaining,
+        });
+        return;
+      }
+      if (result.kind === 'requires_2fa_setup') {
+        res.json({
+          authenticated: false,
+          requiresTwoFactorSetup: true,
+          email: result.email,
+          role: result.role,
+          enrollmentToken: result.enrollmentToken,
+          manualSecret: result.manualSecret,
+          otpAuthUri: result.otpAuthUri,
+          qrCodeDataUrl: result.qrCodeDataUrl,
+        });
+        return;
+      }
+      if (result.kind === 'requires_password_rotation') {
+        res.json({
+          authenticated: false,
+          requiresPasswordRotation: true,
+          email: result.email,
+          role: result.role,
+          rotationToken: result.rotationToken,
+          passwordExpiredAt: result.passwordExpiredAt,
+          rotationDays: result.rotationDays,
+        });
+        return;
+      }
       const summary = getAuthConfigSummary();
       setSessionCookie(req, res, result.token);
       res.json({
@@ -366,7 +439,233 @@ async function startServer(): Promise<void> {
         session: result.session,
       });
     } catch (err) {
+      if (err instanceof RateLimitError) {
+        res.setHeader('Retry-After', String(err.retryAfterSeconds));
+        res.status(429).json({ error: err.message });
+        return;
+      }
       res.status(401).json({ error: err instanceof Error ? err.message : 'Accès refusé.' });
+    }
+  });
+
+  app.post('/api/auth/login/verify-2fa', (req: Request, res: Response) => {
+    try {
+      const { challengeToken, code, useRecoveryCode } = req.body as {
+        challengeToken?: string;
+        code?: string;
+        useRecoveryCode?: boolean;
+      };
+      if (typeof challengeToken !== 'string' || typeof code !== 'string') {
+        res.status(400).json({ error: 'Jeton de vérification et code 2FA requis.' });
+        return;
+      }
+      const result = verifyTwoFactorLogin({
+        challengeToken,
+        code,
+        useRecoveryCode: Boolean(useRecoveryCode),
+      });
+      if (result.kind === 'requires_password_rotation') {
+        res.json({
+          authenticated: false,
+          requiresPasswordRotation: true,
+          email: result.email,
+          role: result.role,
+          rotationToken: result.rotationToken,
+          passwordExpiredAt: result.passwordExpiredAt,
+          rotationDays: result.rotationDays,
+          usedRecoveryCode: result.usedRecoveryCode,
+          recoveryCodesRemaining: result.recoveryCodesRemaining,
+        });
+        return;
+      }
+      const summary = getAuthConfigSummary();
+      setSessionCookie(req, res, result.token);
+      res.json({
+        authenticated: true,
+        email: result.email,
+        role: result.role,
+        passwordExpiresAt: result.passwordExpiresAt,
+        whitelistCount: result.role === 'admin' ? summary.whitelistCount : 0,
+        token: result.token,
+        session: result.session,
+        usedRecoveryCode: result.usedRecoveryCode,
+        recoveryCodesRemaining: result.recoveryCodesRemaining,
+      });
+    } catch (err) {
+      if (err instanceof RateLimitError) {
+        res.setHeader('Retry-After', String(err.retryAfterSeconds));
+        res.status(429).json({ error: err.message });
+        return;
+      }
+      res.status(401).json({ error: err instanceof Error ? err.message : 'Code 2FA invalide.' });
+    }
+  });
+
+  app.post('/api/auth/password/rotate', (req: Request, res: Response) => {
+    try {
+      const { rotationToken, currentPassword, newPassword } = req.body as {
+        rotationToken?: string;
+        currentPassword?: string;
+        newPassword?: string;
+      };
+      if (typeof newPassword !== 'string') {
+        res.status(400).json({ error: 'Nouveau mot de passe requis.' });
+        return;
+      }
+
+      const result =
+        typeof rotationToken === 'string' && rotationToken.trim()
+          ? rotatePasswordWithToken({ rotationToken: rotationToken.trim(), newPassword })
+          : (() => {
+              const session = verifySessionToken(extractBearerToken(req));
+              if (!session) {
+                throw Object.assign(new Error('Authentification requise pour changer votre mot de passe.'), {
+                  statusCode: 401,
+                });
+              }
+              if (typeof currentPassword !== 'string' || !currentPassword) {
+                throw new Error('Mot de passe actuel requis.');
+              }
+              return rotateOwnPassword({
+                email: session.email,
+                currentPassword,
+                newPassword,
+              });
+            })();
+
+      const summary = getAuthConfigSummary();
+      setSessionCookie(req, res, result.token);
+      res.json({
+        authenticated: true,
+        email: result.email,
+        role: result.role,
+        passwordExpiresAt: result.passwordExpiresAt,
+        whitelistCount: result.role === 'admin' ? summary.whitelistCount : 0,
+        token: result.token,
+        session: result.session,
+      });
+    } catch (err) {
+      if (err instanceof RateLimitError) {
+        res.setHeader('Retry-After', String(err.retryAfterSeconds));
+        res.status(429).json({ error: err.message });
+        return;
+      }
+      const statusCode = (err as Error & { statusCode?: number }).statusCode || 400;
+      res.status(statusCode).json({
+        error: err instanceof Error ? err.message : 'Impossible de mettre à jour le mot de passe.',
+      });
+    }
+  });
+
+  app.post('/api/auth/enroll/start', async (req: Request, res: Response) => {
+    try {
+      const { email, inviteCode, password } = req.body as {
+        email?: string;
+        inviteCode?: string;
+        password?: string;
+      };
+      if (typeof email !== 'string' || typeof inviteCode !== 'string' || typeof password !== 'string') {
+        res.status(400).json({ error: 'Adresse e-mail, code d’invitation et mot de passe personnel requis.' });
+        return;
+      }
+      const result = await startMemberEnrollment({ email, inviteCode, password });
+      res.json(result);
+    } catch (err) {
+      if (err instanceof RateLimitError) {
+        res.setHeader('Retry-After', String(err.retryAfterSeconds));
+        res.status(429).json({ error: err.message });
+        return;
+      }
+      res.status(400).json({
+        error: err instanceof Error ? err.message : 'Impossible de démarrer l’activation 2FA.',
+      });
+    }
+  });
+
+  app.post('/api/auth/enroll/confirm', (req: Request, res: Response) => {
+    try {
+      const { enrollmentToken, code } = req.body as { enrollmentToken?: string; code?: string };
+      if (typeof enrollmentToken !== 'string' || typeof code !== 'string') {
+        res.status(400).json({ error: 'Jeton d’activation et code 2FA à 6 chiffres requis.' });
+        return;
+      }
+      const result = confirmMemberEnrollment({ enrollmentToken, code });
+      setSessionCookie(req, res, result.token);
+      res.status(201).json({
+        authenticated: true,
+        email: result.email,
+        role: result.role,
+        passwordExpiresAt: result.passwordExpiresAt,
+        whitelistCount: 0,
+        token: result.token,
+        session: result.session,
+        recoveryCodes: result.recoveryCodes,
+      });
+    } catch (err) {
+      if (err instanceof RateLimitError) {
+        res.setHeader('Retry-After', String(err.retryAfterSeconds));
+        res.status(429).json({ error: err.message });
+        return;
+      }
+      res.status(400).json({
+        error: err instanceof Error ? err.message : 'Impossible de confirmer l’activation 2FA.',
+      });
+    }
+  });
+
+  app.post('/api/auth/2fa/admin/setup', requireAdminAuth, async (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const result = await startAdminTwoFactorEnrollment(req.session!.email);
+      res.json(result);
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : 'Impossible de préparer la configuration 2FA administrateur.',
+      });
+    }
+  });
+
+  app.post('/api/auth/2fa/admin/confirm', requireAdminAuth, (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const { setupToken, code } = req.body as { setupToken?: string; code?: string };
+      if (typeof setupToken !== 'string' || typeof code !== 'string') {
+        res.status(400).json({ error: 'Jeton de configuration et code 2FA à 6 chiffres requis.' });
+        return;
+      }
+      const result = confirmAdminTwoFactorEnrollment({
+        adminEmail: req.session!.email,
+        setupToken,
+        code,
+      });
+      res.json(result);
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : 'Impossible d’activer la 2FA administrateur.',
+      });
+    }
+  });
+
+  app.post('/api/auth/2fa/admin/disable', requireAdminAuth, (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const { password, code, useRecoveryCode } = req.body as {
+        password?: string;
+        code?: string;
+        useRecoveryCode?: boolean;
+      };
+      if (typeof password !== 'string' || typeof code !== 'string') {
+        res.status(400).json({ error: 'Mot de passe administrateur et code 2FA requis.' });
+        return;
+      }
+      const result = disableAdminTwoFactor({
+        adminEmail: req.session!.email,
+        password,
+        code,
+        useRecoveryCode: Boolean(useRecoveryCode),
+      });
+      res.json(result);
+    } catch (err) {
+      res.status(400).json({
+        error: err instanceof Error ? err.message : 'Impossible de désactiver la 2FA administrateur.',
+      });
     }
   });
 
@@ -398,20 +697,46 @@ async function startServer(): Promise<void> {
 
   app.post('/api/auth/whitelist', requireAdminAuth, (req: AuthenticatedRequest, res: Response) => {
     try {
-      const { email, password } = req.body as { email?: string; password?: string };
+      const { email } = req.body as { email?: string };
       if (typeof email !== 'string') {
         res.status(400).json({ error: 'Adresse e-mail requise.' });
         return;
       }
-      const result = upsertWhitelistMember({
-        email,
-        password: typeof password === 'string' ? password : undefined,
-      });
+      const result = inviteWhitelistMember({ email });
       res.status(201).json(result);
     } catch (err) {
-      res.status(400).json({ error: err instanceof Error ? err.message : 'Impossible de mettre à jour la liste blanche.' });
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Impossible de créer l’invitation 2FA.' });
     }
   });
+
+  app.post('/api/auth/whitelist/:email/reset-2fa', requireAdminAuth, (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const targetEmail = decodeURIComponent(String(req.params.email || ''));
+      const result = resetMemberTwoFactor(targetEmail);
+      res.json(result);
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : 'Impossible de réinitialiser la 2FA.' });
+    }
+  });
+
+  app.post(
+    '/api/auth/whitelist/:email/force-rotation',
+    requireAdminAuth,
+    (req: AuthenticatedRequest, res: Response) => {
+      try {
+        const targetEmail = decodeURIComponent(String(req.params.email || ''));
+        const result = forceMemberPasswordRotation(targetEmail);
+        res.json(result);
+      } catch (err) {
+        res.status(400).json({
+          error:
+            err instanceof Error
+              ? err.message
+              : 'Impossible de forcer la rotation du mot de passe.',
+        });
+      }
+    }
+  );
 
   app.delete('/api/auth/whitelist/:email', requireAdminAuth, (req: AuthenticatedRequest, res: Response) => {
     try {

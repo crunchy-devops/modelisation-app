@@ -35,9 +35,14 @@ export async function tracedFetch(
   const startedAt = Date.now();
 
   try {
+    const mergedHeaders = new Headers(init?.headers || {});
+    if (!mergedHeaders.has('X-Requested-With')) {
+      mergedHeaders.set('X-Requested-With', 'XMLHttpRequest');
+    }
     const res = await fetch(input, {
       credentials: init?.credentials ?? 'include',
       ...init,
+      headers: mergedHeaders,
       signal: init?.signal ?? controller.signal,
     });
 

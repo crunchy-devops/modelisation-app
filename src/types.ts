@@ -46,11 +46,24 @@ export interface GitDiffResult {
   statSummary: string;
 }
 
+export type AccountStatus = 'active' | 'pending_enrollment';
+
 export interface WhitelistEntry {
   email: string;
   role: UserRole;
+  accountStatus: AccountStatus;
+  totpEnabled: boolean;
+  totpEnrolledAt: string | null;
+  inviteExpiresAt: string | null;
+  inviteExpired: boolean;
+  recoveryCodesRemaining: number;
+  lastLoginAt: string | null;
+  loginCount: number;
   passwordIssuedAt: string;
   passwordExpiresAt: string | null;
+  passwordExpired: boolean;
+  passwordRotationDays: number;
+  daysUntilPasswordRotation: number | null;
   isExpired: boolean;
   createdAt: string;
 }
@@ -62,8 +75,13 @@ export interface SessionInfo {
   issuedAt: string;
   expiresAt: string;
   passwordExpiresAt: string | null;
+  passwordRotationDays: number;
+  daysUntilPasswordRotation: number | null;
+  passwordRotationDueSoon: boolean;
   passwordVersion: number;
-  storageMode: 'memory_bearer_hmac_sha256';
+  twoFactorEnabled: boolean;
+  twoFactorEnrolledAt: string | null;
+  storageMode: 'http_only_cookie_hmac_sha256' | 'memory_bearer_hmac_sha256';
   persistedInSqlite: boolean;
   firstLoginAt: string | null;
   lastLoginAt: string | null;

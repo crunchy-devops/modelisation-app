@@ -12,6 +12,7 @@ services:
       - SESSION_SECRET=${SESSION_SECRET}
       - ADMIN_EMAIL=${ADMIN_EMAIL:-${admin_email:-}}
       - ADMIN_PASSWORD=${ADMIN_PASSWORD:-${admin_password:-}}
+      - PASSWORD_ROTATION_DAYS=${PASSWORD_ROTATION_DAYS:-30}
       - NGROK_CHECK_URL=http://ngrok:4040/api/tunnels
     expose:
       # Accessible uniquement sur le réseau interne Docker (aucun port hôte 3000 réservé)

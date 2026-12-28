@@ -109,6 +109,31 @@ export function getSqliteDb(): DatabaseSync {
       CREATE INDEX IF NOT EXISTS idx_backup_logs_date ON backup_logs(backup_date DESC, created_at DESC);
     `);
 
+    const existingCols = new Set(
+      (
+        db.prepare(`PRAGMA table_info(auth_accounts)`).all() as Array<{ name?: string }>
+      ).map((col) => String(col.name || ''))
+    );
+
+    const migrations: Array<[string, string]> = [
+      ['totp_secret_enc', 'ALTER TABLE auth_accounts ADD COLUMN totp_secret_enc TEXT'],
+      ['totp_enabled', 'ALTER TABLE auth_accounts ADD COLUMN totp_enabled INTEGER NOT NULL DEFAULT 0'],
+      ['totp_enrolled_at', 'ALTER TABLE auth_accounts ADD COLUMN totp_enrolled_at TEXT'],
+      ['totp_last_step', 'ALTER TABLE auth_accounts ADD COLUMN totp_last_step INTEGER NOT NULL DEFAULT 0'],
+      ['recovery_codes_json', 'ALTER TABLE auth_accounts ADD COLUMN recovery_codes_json TEXT'],
+      ['invite_token_hash', 'ALTER TABLE auth_accounts ADD COLUMN invite_token_hash TEXT'],
+      ['invite_expires_at', 'ALTER TABLE auth_accounts ADD COLUMN invite_expires_at TEXT'],
+      ['account_status', "ALTER TABLE auth_accounts ADD COLUMN account_status TEXT NOT NULL DEFAULT 'active'"],
+      ['password_history_json', 'ALTER TABLE auth_accounts ADD COLUMN password_history_json TEXT'],
+      ['env_password_hash', 'ALTER TABLE auth_accounts ADD COLUMN env_password_hash TEXT'],
+    ];
+
+    for (const [colName, sql] of migrations) {
+      if (!existingCols.has(colName)) {
+        db.exec(sql);
+      }
+    }
+
     sharedDb = db;
     return db;
   } catch (err) {

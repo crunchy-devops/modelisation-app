@@ -66,9 +66,9 @@ function formatAccessLabel(status: CommentRecord['authorAccessStatus']): string 
     case 'admin':
       return 'Administrateur';
     case 'active':
-      return 'Accès 48h actif';
+      return 'Accès 2FA actif';
     case 'expired':
-      return 'Mot de passe 48h expiré · historique conservé';
+      return 'Accès révoqué · historique conservé';
     case 'revoked':
       return 'Accès retiré · historique conservé';
   }
@@ -203,7 +203,7 @@ export function CommentsView({
           </h1>
           <p className="mt-1.5 max-w-2xl text-sm text-slate-600">
             Chaque commentaire survolé dans le navigateur est enregistré dans SQLite3 avec son historique complet,
-            conservé même après expiration du mot de passe 48 heures. Les commentaires des autres utilisateurs sont en
+            conservé même après révocation d’un compte. Les commentaires des autres utilisateurs sont en
             lecture seule.
           </p>
         </div>
@@ -279,7 +279,7 @@ export function CommentsView({
                       ) : user.authorAccessStatus === 'admin' ? (
                         <span>Administrateur</span>
                       ) : (
-                        <span className="text-emerald-700">Accès 48h actif</span>
+                        <span className="text-emerald-700">Accès 2FA actif</span>
                       )}
                     </div>
                   </button>
