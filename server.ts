@@ -1191,8 +1191,22 @@ async function startServer(): Promise<void> {
       return;
     }
     const reqPath = req.path;
+    if (reqPath === '/favicon.ico') {
+      const faviconPath = path.resolve(
+        process.cwd(),
+        process.env.NODE_ENV === 'production' ? 'dist/favicon.svg' : 'public/favicon.svg'
+      );
+      if (fs.existsSync(faviconPath)) {
+        res.setHeader('Content-Type', 'image/svg+xml; charset=utf-8');
+        res.setHeader('Cache-Control', 'public, max-age=86400');
+        res.sendFile(faviconPath);
+        return;
+      }
+    }
     if (
       reqPath === '/' ||
+      reqPath === '/favicon.svg' ||
+      reqPath === '/favicon.ico' ||
       reqPath.startsWith('/api/') ||
       reqPath.startsWith('/src/') ||
       reqPath.startsWith('/assets/') ||
