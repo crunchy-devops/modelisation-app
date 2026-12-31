@@ -28,6 +28,7 @@ import {
   type HoverCommentsState,
   type PendingCommentTarget,
 } from './CommentHoverOverlay';
+import { DocumentViewer, getDocumentViewerKind } from './DocumentViewer';
 
 export type BrowserLayoutMode = 'single' | 'split-2' | 'multi-3';
 type PaneId = 'main' | 'nav' | 'menu';
@@ -913,6 +914,8 @@ export function MultiPaneBrowser({
   const liveNavPath = currentPanePath('nav');
   const liveMenuPath = currentPanePath('menu');
   const liveMainPath = currentPanePath('main');
+  const mainCleanPath = stripHashAndQuery(liveMainPath);
+  const mainDocumentKind = getDocumentViewerKind(mainCleanPath);
 
   return (
     <div
@@ -1155,22 +1158,24 @@ export function MultiPaneBrowser({
             </div>
           )}
 
-          <button
-            type="button"
-            onClick={() => {
-              setHoverAnnotateMode((v) => !v);
-              setPendingTarget(null);
-            }}
-            title="Activer le survol de texte pour commenter directement dans la page (le survol des textes déjà commentés fonctionne toujours)"
-            className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
-              hoverAnnotateMode
-                ? 'border-blue-600 bg-blue-50 text-blue-800'
-                : 'border-slate-200 text-slate-700 hover:bg-slate-50'
-            }`}
-          >
-            <MessageSquarePlus className="h-3.5 w-3.5" />
-            <span>{hoverAnnotateMode ? 'Survol actif' : 'Annoter au survol'}</span>
-          </button>
+          {!mainDocumentKind && (
+            <button
+              type="button"
+              onClick={() => {
+                setHoverAnnotateMode((v) => !v);
+                setPendingTarget(null);
+              }}
+              title="Activer le survol de texte pour commenter directement dans la page (le survol des textes déjà commentés fonctionne toujours)"
+              className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
+                hoverAnnotateMode
+                  ? 'border-blue-600 bg-blue-50 text-blue-800'
+                  : 'border-slate-200 text-slate-700 hover:bg-slate-50'
+              }`}
+            >
+              <MessageSquarePlus className="h-3.5 w-3.5" />
+              <span>{hoverAnnotateMode ? 'Survol actif' : 'Annoter au survol'}</span>
+            </button>
+          )}
 
           <button
             type="button"
@@ -1296,16 +1301,25 @@ export function MultiPaneBrowser({
             <div
               className={`h-full w-full overflow-hidden rounded-lg border border-slate-200 bg-white transition-all duration-200 ${viewportWidthClass}`}
             >
-              <iframe
-                ref={mainIframeRef}
-                name="_content_pane2"
-                key={`single-${activeTab.id}-${reloadKeys.main}`}
-                src={iframeSrcs.main}
-                title={`Navigateur : ${liveMainPath}`}
-                sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-downloads"
-                onLoad={() => handleIframeLoad('main', mainIframeRef.current)}
-                className="h-full w-full bg-white"
-              />
+              {mainDocumentKind ? (
+                <DocumentViewer
+                  relPath={mainCleanPath}
+                  kind={mainDocumentKind}
+                  refreshNonce={reloadKeys.main}
+                  className="h-full w-full"
+                />
+              ) : (
+                <iframe
+                  ref={mainIframeRef}
+                  name="_content_pane2"
+                  key={`single-${activeTab.id}-${reloadKeys.main}`}
+                  src={iframeSrcs.main}
+                  title={`Navigateur : ${liveMainPath}`}
+                  sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-downloads"
+                  onLoad={() => handleIframeLoad('main', mainIframeRef.current)}
+                  className="h-full w-full bg-white"
+                />
+              )}
             </div>
           </div>
         ) : (
@@ -1456,16 +1470,25 @@ export function MultiPaneBrowser({
                   </button>
                 </div>
               </div>
-              <iframe
-                ref={mainIframeRef}
-                name="_content_pane2"
-                key={`main-${reloadKeys.main}`}
-                src={iframeSrcs.main}
-                title="Panneau Contenu principal"
-                sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-downloads"
-                onLoad={() => handleIframeLoad('main', mainIframeRef.current)}
-                className="h-full w-full flex-1 bg-white"
-              />
+              {mainDocumentKind ? (
+                <DocumentViewer
+                  relPath={mainCleanPath}
+                  kind={mainDocumentKind}
+                  refreshNonce={reloadKeys.main}
+                  className="h-full w-full flex-1"
+                />
+              ) : (
+                <iframe
+                  ref={mainIframeRef}
+                  name="_content_pane2"
+                  key={`main-${reloadKeys.main}`}
+                  src={iframeSrcs.main}
+                  title="Panneau Contenu principal"
+                  sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-downloads"
+                  onLoad={() => handleIframeLoad('main', mainIframeRef.current)}
+                  className="h-full w-full flex-1 bg-white"
+                />
+              )}
             </div>
           </div>
         )}

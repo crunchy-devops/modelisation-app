@@ -24,6 +24,7 @@ import { ArchivesView } from './components/ArchivesView';
 import { AuthModal } from './components/AuthModal';
 import { CommentsView } from './components/CommentsView';
 import { DeployStackView } from './components/DeployStackView';
+import { DocumentViewer } from './components/DocumentViewer';
 import {
   extractItemsFromDataTransfer,
   type ExtractedUploadItem,
@@ -50,7 +51,7 @@ import type {
 import { logClientErrorTrace, tracedFetch } from './utils/errorTrace';
 
 type ActiveView = 'preview' | 'editor' | 'comments' | 'archives' | 'access' | 'deploy';
-type FileFilter = 'all' | 'html' | 'css' | 'media';
+type FileFilter = 'all' | 'html' | 'css' | 'docs' | 'media';
 
 function formatKb(bytes: number): string {
   return `${(bytes / 1024).toFixed(1)} Ko`;
@@ -384,6 +385,14 @@ export default function App() {
     return files.filter((file) => {
       if (fileFilter === 'html' && file.kind !== 'html') return false;
       if (fileFilter === 'css' && file.kind !== 'css') return false;
+      if (
+        fileFilter === 'docs' &&
+        file.kind !== 'pdf' &&
+        file.kind !== 'docx' &&
+        file.kind !== 'xlsx'
+      ) {
+        return false;
+      }
       if (fileFilter === 'media' && file.kind !== 'image' && file.kind !== 'swf') return false;
       if (searchQuery.trim()) {
         const q = searchQuery.toLowerCase();
@@ -398,6 +407,10 @@ export default function App() {
 
   const htmlPages = useMemo(() => files.filter((f) => f.kind === 'html'), [files]);
   const cssCount = useMemo(() => files.filter((f) => f.kind === 'css').length, [files]);
+  const docsCount = useMemo(
+    () => files.filter((f) => f.kind === 'pdf' || f.kind === 'docx' || f.kind === 'xlsx').length,
+    [files]
+  );
   const mediaCount = useMemo(
     () => files.filter((f) => f.kind === 'image' || f.kind === 'swf').length,
     [files]
@@ -442,7 +455,8 @@ export default function App() {
   const handleSelectFile = async (file: WorkspaceFileSummary) => {
     setSelectedFile(file.name);
     setMobileSidebarOpen(false);
-    if (file.kind === 'html') {
+    const isDocument = file.kind === 'pdf' || file.kind === 'docx' || file.kind === 'xlsx';
+    if (file.kind === 'html' || isDocument) {
       setPreviewPage(file.name);
       setPreviewVersion(Date.now());
       if (isAdmin) {
@@ -1388,6 +1402,12 @@ export default function App() {
                   <span>{htmlPages.length} HTML</span>
                   <span aria-hidden="true">·</span>
                   <span>{cssCount} CSS</span>
+                  {docsCount > 0 && (
+                    <>
+                      <span aria-hidden="true">·</span>
+                      <span>{docsCount} docs</span>
+                    </>
+                  )}
                   <span aria-hidden="true">·</span>
                   <span>{mediaCount} médias</span>
                   <span aria-hidden="true">·</span>
@@ -1407,8 +1427,8 @@ export default function App() {
                     />
                   </div>
 
-                  <div className="grid grid-cols-4 gap-1 rounded-lg bg-slate-100 p-1">
-                    {(['all', 'html', 'css', 'media'] as FileFilter[]).map((filter) => (
+                  <div className="grid grid-cols-5 gap-1 rounded-lg bg-slate-100 p-1">
+                    {(['all', 'html', 'css', 'docs', 'media'] as FileFilter[]).map((filter) => (
                       <button
                         key={filter}
                         type="button"
@@ -1419,7 +1439,13 @@ export default function App() {
                             : 'text-slate-600 hover:text-slate-900'
                         }`}
                       >
-                        {filter === 'all' ? 'Tous' : filter === 'media' ? 'Médias' : filter.toUpperCase()}
+                        {filter === 'all'
+                          ? 'Tous'
+                          : filter === 'docs'
+                            ? 'Docs'
+                            : filter === 'media'
+                              ? 'Médias'
+                              : filter.toUpperCase()}
                       </button>
                     ))}
                   </div>
@@ -1467,11 +1493,17 @@ export default function App() {
                                           ? 'Feuille de style'
                                           : file.kind === 'js'
                                             ? 'Script JavaScript'
-                                            : file.kind === 'swf'
-                                              ? 'Animation Flash SWF'
-                                              : file.kind === 'image'
-                                                ? `Image ${file.extension.toUpperCase()}`
-                                                : 'Page HTML')}
+                                            : file.kind === 'pdf'
+                                              ? 'Document PDF'
+                                              : file.kind === 'docx'
+                                                ? 'Document Word (DOCX)'
+                                                : file.kind === 'xlsx'
+                                                  ? 'Classeur Excel (XLSX)'
+                                                  : file.kind === 'swf'
+                                                    ? 'Animation Flash SWF'
+                                                    : file.kind === 'image'
+                                                      ? `Image ${file.extension.toUpperCase()}`
+                                                      : 'Page HTML')}
                                   </div>
                                 </div>
                                 <span className="shrink-0 font-mono text-[11px] text-slate-400 tabular-nums">
@@ -1548,11 +1580,17 @@ export default function App() {
                                               ? 'Feuille de style'
                                               : file.kind === 'js'
                                                 ? 'Script JavaScript'
-                                                : file.kind === 'swf'
-                                                  ? 'Animation Flash SWF'
-                                                  : file.kind === 'image'
-                                                    ? `Image ${file.extension.toUpperCase()}`
-                                                    : 'Page HTML')}
+                                                : file.kind === 'pdf'
+                                                  ? 'Document PDF'
+                                                  : file.kind === 'docx'
+                                                    ? 'Document Word (DOCX)'
+                                                    : file.kind === 'xlsx'
+                                                      ? 'Classeur Excel (XLSX)'
+                                                      : file.kind === 'swf'
+                                                        ? 'Animation Flash SWF'
+                                                        : file.kind === 'image'
+                                                          ? `Image ${file.extension.toUpperCase()}`
+                                                          : 'Page HTML')}
                                         </div>
                                       </div>
                                       <span className="shrink-0 font-mono text-[11px] text-slate-400 tabular-nums">
@@ -1685,7 +1723,12 @@ export default function App() {
                       <button
                         type="button"
                         onClick={() => {
-                          if (selectedFile.endsWith('.html')) {
+                          if (
+                            selectedFile.endsWith('.html') ||
+                            selectedFile.endsWith('.pdf') ||
+                            selectedFile.endsWith('.docx') ||
+                            selectedFile.endsWith('.xlsx')
+                          ) {
                             setPreviewPage(selectedFile);
                           }
                           setPreviewVersion(Date.now());
@@ -1715,60 +1758,73 @@ export default function App() {
                   </div>
 
                   {selectedFileMeta?.isBinary ? (
-                    <div className="p-6">
-                      {selectedFileMeta.kind === 'image' ? (
-                        <div className="space-y-4">
-                          <div className="flex items-center justify-between text-xs text-slate-500">
-                            <span className="inline-flex items-center gap-1.5">
-                              <ImageIcon className="h-4 w-4" />
-                              Aperçu de l’image ({selectedFileMeta.extension.toUpperCase()} · {formatKb(selectedFileMeta.sizeBytes)})
-                            </span>
-                            <a
-                              href={`/preview/${encodePathSegments(selectedFile)}`}
-                              download={selectedFile.split('/').pop()}
-                              className="inline-flex items-center gap-1.5 font-medium text-blue-700 hover:text-blue-900"
-                            >
-                              <Download className="h-3.5 w-3.5" />
-                              Télécharger
-                            </a>
+                    selectedFileMeta.kind === 'pdf' ||
+                    selectedFileMeta.kind === 'docx' ||
+                    selectedFileMeta.kind === 'xlsx' ? (
+                      <div className="h-[68vh] min-h-[480px]">
+                        <DocumentViewer
+                          relPath={selectedFile}
+                          kind={selectedFileMeta.kind}
+                          refreshNonce={previewVersion}
+                          className="h-full w-full"
+                        />
+                      </div>
+                    ) : (
+                      <div className="p-6">
+                        {selectedFileMeta.kind === 'image' ? (
+                          <div className="space-y-4">
+                            <div className="flex items-center justify-between text-xs text-slate-500">
+                              <span className="inline-flex items-center gap-1.5">
+                                <ImageIcon className="h-4 w-4" />
+                                Aperçu de l’image ({selectedFileMeta.extension.toUpperCase()} · {formatKb(selectedFileMeta.sizeBytes)})
+                              </span>
+                              <a
+                                href={`/preview/${encodePathSegments(selectedFile)}`}
+                                download={selectedFile.split('/').pop()}
+                                className="inline-flex items-center gap-1.5 font-medium text-blue-700 hover:text-blue-900"
+                              >
+                                <Download className="h-3.5 w-3.5" />
+                                Télécharger
+                              </a>
+                            </div>
+                            <div className="flex min-h-[360px] items-center justify-center rounded-lg border border-slate-200 bg-slate-100/70 p-6">
+                              <img
+                                src={`/preview/${encodePathSegments(selectedFile)}?v=${previewVersion}`}
+                                alt={selectedFile}
+                                className="max-h-[56vh] max-w-full rounded border border-slate-200 bg-white object-contain shadow-xs"
+                              />
+                            </div>
                           </div>
-                          <div className="flex min-h-[360px] items-center justify-center rounded-lg border border-slate-200 bg-slate-100/70 p-6">
-                            <img
-                              src={`/preview/${encodePathSegments(selectedFile)}?v=${previewVersion}`}
-                              alt={selectedFile}
-                              className="max-h-[56vh] max-w-full rounded border border-slate-200 bg-white object-contain shadow-xs"
-                            />
-                          </div>
-                        </div>
-                      ) : (
-                        <div className="rounded-lg border border-slate-200 bg-slate-50 p-6">
-                          <div className="flex items-start gap-3">
-                            <Film className="mt-0.5 h-5 w-5 text-slate-600" />
-                            <div className="space-y-2 text-sm">
-                              <h2 className="font-semibold text-slate-900">
-                                Ressource Flash SWF ({formatKb(selectedFileMeta.sizeBytes)})
-                              </h2>
-                              <p className="text-xs text-slate-600">
-                                Ce fichier binaire <code className="font-mono">.swf</code> est stocké intact dans le répertoire actif,
-                                archivé dans le dossier parent et servi sur{' '}
-                                <code className="font-mono">/preview/{selectedFile}</code> avec le type MIME{' '}
-                                <code className="font-mono">application/x-shockwave-flash</code>.
-                              </p>
-                              <div className="pt-2">
-                                <a
-                                  href={`/preview/${encodePathSegments(selectedFile)}`}
-                                  download={selectedFile.split('/').pop()}
-                                  className="inline-flex items-center gap-2 rounded-lg bg-slate-900 px-3.5 py-2 text-xs font-medium text-white hover:bg-slate-800"
-                                >
-                                  <Download className="h-3.5 w-3.5" />
-                                  Télécharger le fichier SWF
-                                </a>
+                        ) : (
+                          <div className="rounded-lg border border-slate-200 bg-slate-50 p-6">
+                            <div className="flex items-start gap-3">
+                              <Film className="mt-0.5 h-5 w-5 text-slate-600" />
+                              <div className="space-y-2 text-sm">
+                                <h2 className="font-semibold text-slate-900">
+                                  Ressource Flash SWF ({formatKb(selectedFileMeta.sizeBytes)})
+                                </h2>
+                                <p className="text-xs text-slate-600">
+                                  Ce fichier binaire <code className="font-mono">.swf</code> est stocké intact dans le répertoire actif,
+                                  archivé dans le dossier parent et servi sur{' '}
+                                  <code className="font-mono">/preview/{selectedFile}</code> avec le type MIME{' '}
+                                  <code className="font-mono">application/x-shockwave-flash</code>.
+                                </p>
+                                <div className="pt-2">
+                                  <a
+                                    href={`/preview/${encodePathSegments(selectedFile)}`}
+                                    download={selectedFile.split('/').pop()}
+                                    className="inline-flex items-center gap-2 rounded-lg bg-slate-900 px-3.5 py-2 text-xs font-medium text-white hover:bg-slate-800"
+                                  >
+                                    <Download className="h-3.5 w-3.5" />
+                                    Télécharger le fichier SWF
+                                  </a>
+                                </div>
                               </div>
                             </div>
                           </div>
-                        </div>
-                      )}
-                    </div>
+                        )}
+                      </div>
+                    )
                   ) : (
                     <>
                       {/* Optional git commit message bar */}

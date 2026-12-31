@@ -2,7 +2,7 @@ import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
 
-export type WorkspaceFileKind = 'html' | 'css' | 'image' | 'swf' | 'js';
+export type WorkspaceFileKind = 'html' | 'css' | 'image' | 'swf' | 'js' | 'pdf' | 'docx' | 'xlsx';
 
 export interface WorkspaceFileSummary {
   name: string; // Relative POSIX path inside current/ (e.g. "index.html", "content/diagram.html", "images/schema.png")
@@ -52,11 +52,11 @@ export const ARCHIVES_DIR = path.resolve(PARENT_DIR, 'archives');
 
 const VALID_SEGMENT_RE = /^[a-zA-Z0-9_][a-zA-Z0-9._-]{0,179}$/;
 const VALID_FILENAME_SEGMENT_RE =
-  /^[a-zA-Z0-9_][a-zA-Z0-9._-]{0,179}\.(html|htm|css|js|png|jpg|jpeg|gif|svg|webp|ico|swf)$/i;
+  /^[a-zA-Z0-9_][a-zA-Z0-9._-]{0,179}\.(html|htm|css|js|png|jpg|jpeg|gif|svg|webp|ico|swf|pdf|docx|xlsx)$/i;
 const VALID_ARCHIVE_ID_RE = /^[a-zA-Z0-9_-]{3,80}$/;
 const MAX_PATH_DEPTH = 12;
 const MAX_IMPORT_FILES = 5000;
-const MAX_SINGLE_FILE_BYTES = 10 * 1024 * 1024; // 10 MB
+const MAX_SINGLE_FILE_BYTES = 25 * 1024 * 1024; // 25 MB
 
 const MIME_BY_EXT: Record<string, string> = {
   html: 'text/html; charset=utf-8',
@@ -71,6 +71,9 @@ const MIME_BY_EXT: Record<string, string> = {
   webp: 'image/webp',
   ico: 'image/x-icon',
   swf: 'application/x-shockwave-flash',
+  pdf: 'application/pdf',
+  docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
 };
 
 export function getFileExtension(relPath: string): string {
@@ -96,6 +99,15 @@ export function classifyFile(relPath: string): {
   if (extension === 'js') {
     return { extension, kind: 'js', isBinary: false, mimeType };
   }
+  if (extension === 'pdf') {
+    return { extension, kind: 'pdf', isBinary: true, mimeType };
+  }
+  if (extension === 'docx') {
+    return { extension, kind: 'docx', isBinary: true, mimeType };
+  }
+  if (extension === 'xlsx') {
+    return { extension, kind: 'xlsx', isBinary: true, mimeType };
+  }
   if (extension === 'swf') {
     return { extension, kind: 'swf', isBinary: true, mimeType };
   }
@@ -103,6 +115,28 @@ export function classifyFile(relPath: string): {
     return { extension, kind: 'image', isBinary: false, mimeType };
   }
   return { extension, kind: 'image', isBinary: true, mimeType };
+}
+
+function validateDocumentMagicBytes(extension: string, buf: Buffer, relPath: string): void {
+  if (extension === 'pdf') {
+    const head = buf.subarray(0, 1024).toString('latin1');
+    if (!head.includes('%PDF-')) {
+      throw new Error(`Le fichier ${relPath} ne possède pas une signature PDF valide (%PDF-).`);
+    }
+    return;
+  }
+  if (extension === 'docx' || extension === 'xlsx') {
+    // OpenXML (.docx / .xlsx) archives must start with a ZIP signature (PK\x03\x04, PK\x05\x06, or PK\x07\x08)
+    const isZipHeader =
+      buf.byteLength >= 4 &&
+      buf[0] === 0x50 &&
+      buf[1] === 0x4b &&
+      (buf[2] === 0x03 || buf[2] === 0x05 || buf[2] === 0x07) &&
+      (buf[3] === 0x04 || buf[3] === 0x06 || buf[3] === 0x08);
+    if (!isZipHeader) {
+      throw new Error(`Le fichier ${relPath} n’est pas une archive ${extension.toUpperCase()} (OpenXML) valide.`);
+    }
+  }
 }
 
 export function normalizeRelativePath(rawPath: string): string {
@@ -126,7 +160,7 @@ export function resolveSafeFilePath(baseDir: string, relPath: string): string {
   const normalized = normalizeRelativePath(relPath);
   if (!isValidFilename(normalized)) {
     throw new Error(
-      'Chemin de fichier invalide. Extensions acceptées : .html, .htm, .css, .js, .png, .jpg, .gif, .svg, .webp, .ico, .swf.'
+      'Chemin de fichier invalide. Extensions acceptées : .html, .htm, .css, .js, .png, .jpg, .gif, .svg, .webp, .ico, .swf, .pdf, .docx, .xlsx.'
     );
   }
   const resolvedBase = path.resolve(baseDir);
@@ -595,6 +629,7 @@ th {
 export function buildGeneratedIndexHtml(files: WorkspaceFileSummary[]): string {
   const htmlPages = files.filter((f) => f.kind === 'html' && !f.isIndex);
   const cssFiles = files.filter((f) => f.kind === 'css');
+  const docFiles = files.filter((f) => f.kind === 'pdf' || f.kind === 'docx' || f.kind === 'xlsx');
   const mediaFiles = files.filter((f) => f.kind === 'image' || f.kind === 'swf');
 
   const navLinks = htmlPages
@@ -614,6 +649,13 @@ export function buildGeneratedIndexHtml(files: WorkspaceFileSummary[]): string {
 
   const cssList = cssFiles
     .map((f) => `<li><code>${escapeHtml(f.name)}</code> (${(f.sizeBytes / 1024).toFixed(1)} Ko)</li>`)
+    .join('\n          ');
+
+  const docList = docFiles
+    .map(
+      (f) =>
+        `<li><a href="${encodeHrefPath(f.name)}"><code>${escapeHtml(f.name)}</code></a> (${f.extension.toUpperCase()} · ${(f.sizeBytes / 1024).toFixed(1)} Ko)</li>`
+    )
     .join('\n          ');
 
   const mediaList = mediaFiles
@@ -664,6 +706,17 @@ ${cards || '          <p>Aucune page HTML secondaire dans le répertoire pour le
       </section>
 
       ${
+        docFiles.length > 0
+          ? `<section style="margin-top: 2rem;">
+        <h2>Documents PDF / Word / Excel (${docFiles.length})</h2>
+        <ul>
+          ${docList}
+        </ul>
+      </section>`
+          : ''
+      }
+
+      ${
         mediaFiles.length > 0
           ? `<section style="margin-top: 2rem;">
         <h2>Ressources PNG / SWF / Médias (${mediaFiles.length})</h2>
@@ -676,7 +729,7 @@ ${cards || '          <p>Aucune page HTML secondaire dans le répertoire pour le
 
       <footer class="footer">
         <span>Index synchronisé automatiquement par modelisation-app</span>
-        <span>${htmlPages.length + 1} HTML · ${cssFiles.length} CSS · ${mediaFiles.length} médias</span>
+        <span>${htmlPages.length + 1} HTML · ${cssFiles.length} CSS · ${docFiles.length} docs · ${mediaFiles.length} médias</span>
       </footer>
     </main>
   </body>
@@ -746,7 +799,16 @@ export function listCurrentFiles(): WorkspaceFileSummary[] {
       return a.folder.localeCompare(b.folder);
     }
     if (a.kind !== b.kind) {
-      const order: Record<WorkspaceFileKind, number> = { html: 0, css: 1, js: 2, image: 3, swf: 4 };
+      const order: Record<WorkspaceFileKind, number> = {
+        html: 0,
+        css: 1,
+        js: 2,
+        pdf: 3,
+        docx: 4,
+        xlsx: 5,
+        image: 6,
+        swf: 7,
+      };
       return order[a.kind] - order[b.kind];
     }
     return a.name.localeCompare(b.name);
@@ -785,7 +847,7 @@ export function writeCurrentFile(
   const normalized = normalizeRelativePath(relPath);
   const info = classifyFile(normalized);
   if (info.isBinary) {
-    throw new Error('Les fichiers binaires (PNG, SWF) doivent être mis à jour via l’import de fichiers.');
+    throw new Error('Les fichiers binaires (PNG, SWF, PDF, DOCX, XLSX) doivent être mis à jour via l’import de fichiers.');
   }
 
   const fullPath = resolveSafeFilePath(CURRENT_DIR, normalized);
@@ -855,8 +917,9 @@ export function importFilesBatch(params: {
         : Buffer.from(item.content, 'utf8');
 
     if (buf.byteLength > MAX_SINGLE_FILE_BYTES) {
-      throw new Error(`Le fichier ${normalized} dépasse la taille maximale autorisée (10 Mo).`);
+      throw new Error(`Le fichier ${normalized} dépasse la taille maximale autorisée (25 Mo).`);
     }
+    validateDocumentMagicBytes(info.extension, buf, normalized);
     prepared.set(normalized, buf);
   }
 

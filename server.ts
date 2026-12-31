@@ -776,7 +776,7 @@ async function startServer(): Promise<void> {
         totalBatchCount?: number;
       };
       if (!Array.isArray(files) || files.length === 0) {
-        res.status(400).json({ error: 'Aucun fichier HTML, CSS, PNG ou SWF à importer.' });
+        res.status(400).json({ error: 'Aucun fichier HTML, CSS, média ou document (PDF, DOCX, XLSX) à importer.' });
         return;
       }
       const importMode = mode === 'replace' ? 'replace' : 'merge';
@@ -1157,15 +1157,25 @@ async function startServer(): Promise<void> {
       if (!fs.existsSync(filePath)) return false;
 
       const info = classifyFile(relPath);
-      // Allow same-origin framesets, styles, images, SWF objects, and report scripts.
-      // Auth tokens are kept strictly in React memory (never cookies/localStorage).
-      res.setHeader(
-        'Content-Security-Policy',
-        "default-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline' 'unsafe-eval'; frame-src 'self'; img-src 'self' data: blob: https: http:; style-src 'self' 'unsafe-inline'; object-src 'self'; base-uri 'self';"
-      );
+      const safeDownloadName = path.basename(filePath).replace(/[^a-zA-Z0-9._-]/g, '_');
       res.setHeader('Cache-Control', 'no-store');
       res.setHeader('X-Content-Type-Options', 'nosniff');
       res.setHeader('Content-Type', info.mimeType);
+
+      if (info.kind === 'pdf') {
+        res.setHeader('Content-Disposition', `inline; filename="${safeDownloadName}"`);
+        res.setHeader('Content-Security-Policy', "default-src 'self'; object-src 'self'; frame-ancestors 'self';");
+      } else if (info.kind === 'docx' || info.kind === 'xlsx') {
+        res.setHeader('Content-Disposition', `attachment; filename="${safeDownloadName}"`);
+        res.setHeader('Content-Security-Policy', "default-src 'none'; sandbox;");
+      } else {
+        // Allow same-origin framesets, styles, images, SWF objects, and report scripts.
+        res.setHeader(
+          'Content-Security-Policy',
+          "default-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline' 'unsafe-eval'; frame-src 'self'; img-src 'self' data: blob: https: http:; style-src 'self' 'unsafe-inline'; object-src 'self'; base-uri 'self';"
+        );
+      }
+
       res.send(fs.readFileSync(filePath));
       return true;
     } catch {

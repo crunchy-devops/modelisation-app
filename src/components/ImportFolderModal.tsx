@@ -56,15 +56,18 @@ const ALLOWED_EXTENSIONS = new Set([
   'webp',
   'ico',
   'swf',
+  'pdf',
+  'docx',
+  'xlsx',
 ]);
 
 const TEXT_EXTENSIONS = new Set(['html', 'htm', 'css', 'js', 'svg']);
 const VALID_SEGMENT_RE = /^[a-zA-Z0-9_][a-zA-Z0-9._-]{0,179}$/;
 const VALID_FILE_SEGMENT_RE =
-  /^[a-zA-Z0-9_][a-zA-Z0-9._-]{0,179}\.(html|htm|css|js|png|jpg|jpeg|gif|svg|webp|ico|swf)$/i;
+  /^[a-zA-Z0-9_][a-zA-Z0-9._-]{0,179}\.(html|htm|css|js|png|jpg|jpeg|gif|svg|webp|ico|swf|pdf|docx|xlsx)$/i;
 const MAX_PATH_DEPTH = 12;
 const MAX_IMPORT_FILES = 5000;
-const MAX_SINGLE_FILE_BYTES = 10 * 1024 * 1024;
+const MAX_SINGLE_FILE_BYTES = 25 * 1024 * 1024;
 const MAX_TOTAL_BYTES = 250 * 1024 * 1024;
 const MAX_PREVIEW_ROWS = 200;
 
@@ -72,6 +75,9 @@ function getKind(ext: string): WorkspaceFileKind {
   if (ext === 'html' || ext === 'htm') return 'html';
   if (ext === 'css') return 'css';
   if (ext === 'js') return 'js';
+  if (ext === 'pdf') return 'pdf';
+  if (ext === 'docx') return 'docx';
+  if (ext === 'xlsx') return 'xlsx';
   if (ext === 'swf') return 'swf';
   return 'image';
 }
@@ -322,7 +328,7 @@ export function ImportFolderModal({
           break;
         }
         if (item.file.size > MAX_SINGLE_FILE_BYTES) {
-          setError(`Le fichier ${item.relativePath} dépasse 10 Mo et a été ignoré.`);
+          setError(`Le fichier ${item.relativePath} dépasse 25 Mo et a été ignoré.`);
           ignored += 1;
           continue;
         }
@@ -390,6 +396,7 @@ export function ImportFolderModal({
     let html = 0;
     let css = 0;
     let js = 0;
+    let docs = 0;
     let image = 0;
     let swf = 0;
     let bytes = 0;
@@ -404,12 +411,13 @@ export function ImportFolderModal({
       if (f.kind === 'html') html += 1;
       else if (f.kind === 'css') css += 1;
       else if (f.kind === 'js') js += 1;
+      else if (f.kind === 'pdf' || f.kind === 'docx' || f.kind === 'xlsx') docs += 1;
       else if (f.kind === 'image') image += 1;
       else if (f.kind === 'swf') swf += 1;
       bytes += f.sizeBytes;
     }
     const topDirList = Array.from(topLevelDirs.entries()).sort((a, b) => a[0].localeCompare(b[0]));
-    return { folderCount: folders.size, topDirList, rootFiles, html, css, js, image, swf, bytes };
+    return { folderCount: folders.size, topDirList, rootFiles, html, css, js, docs, image, swf, bytes };
   }, [staged]);
 
   if (!open) return null;
@@ -436,7 +444,7 @@ export function ImportFolderModal({
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (staged.length === 0) {
-      setError('Ajoutez au moins un fichier (.html, .css, .png, .swf) avant d’importer.');
+      setError('Ajoutez au moins un fichier (.html, .css, .png, .swf, .pdf, .docx, .xlsx) avant d’importer.');
       return;
     }
     if (staged.length > MAX_IMPORT_FILES) {
@@ -520,7 +528,7 @@ export function ImportFolderModal({
             ref={filesInputRef}
             type="file"
             multiple
-            accept=".html,.htm,.css,.js,.png,.jpg,.jpeg,.gif,.svg,.webp,.ico,.swf"
+            accept=".html,.htm,.css,.js,.png,.jpg,.jpeg,.gif,.svg,.webp,.ico,.swf,.pdf,.docx,.xlsx"
             className="hidden"
             onChange={(e) => {
               const list = Array.from(e.target.files || []);
@@ -585,7 +593,7 @@ export function ImportFolderModal({
               <div className="min-w-0">
                 <div className="text-xs font-semibold text-slate-900">Choisir des fichiers</div>
                 <div className="mt-0.5 text-[11px] text-slate-500">
-                  Ouvre le sélecteur de fichiers (.html, .css, .png, .swf) à ajouter au lot.
+                  Ouvre le sélecteur de fichiers (.html, .css, .png, .swf, .pdf, .docx, .xlsx) à ajouter au lot.
                 </div>
               </div>
             </button>
@@ -622,7 +630,8 @@ export function ImportFolderModal({
                   <span className="mx-1.5" aria-hidden="true">·</span>
                   <span>
                     {stats.html} HTML · {stats.css} CSS
-                    {stats.js > 0 ? ` · ${stats.js} JS` : ''} · {stats.image} Img · {stats.swf} SWF
+                    {stats.js > 0 ? ` · ${stats.js} JS` : ''}
+                    {stats.docs > 0 ? ` · ${stats.docs} Doc(s)` : ''} · {stats.image} Img · {stats.swf} SWF
                   </span>
                   {ignoredCount > 0 && (
                     <>
