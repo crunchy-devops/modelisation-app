@@ -2,7 +2,7 @@ import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
 
-export type WorkspaceFileKind = 'html' | 'css' | 'image' | 'swf' | 'js' | 'pdf' | 'docx' | 'xlsx';
+export type WorkspaceFileKind = 'html' | 'css' | 'image' | 'swf' | 'js' | 'pdf' | 'docx' | 'xlsx' | 'xls';
 
 export interface WorkspaceFileSummary {
   name: string; // Relative POSIX path inside current/ (e.g. "index.html", "content/diagram.html", "images/schema.png")
@@ -52,7 +52,7 @@ export const ARCHIVES_DIR = path.resolve(PARENT_DIR, 'archives');
 
 const VALID_SEGMENT_RE = /^[a-zA-Z0-9_][a-zA-Z0-9._-]{0,179}$/;
 const VALID_FILENAME_SEGMENT_RE =
-  /^[a-zA-Z0-9_][a-zA-Z0-9._-]{0,179}\.(html|htm|css|js|png|jpg|jpeg|gif|svg|webp|ico|swf|pdf|docx|xlsx)$/i;
+  /^[a-zA-Z0-9_][a-zA-Z0-9._-]{0,179}\.(html|htm|css|js|png|jpg|jpeg|gif|svg|webp|ico|swf|pdf|docx|xlsx|xls)$/i;
 const VALID_ARCHIVE_ID_RE = /^[a-zA-Z0-9_-]{3,80}$/;
 const MAX_PATH_DEPTH = 12;
 const MAX_IMPORT_FILES = 5000;
@@ -74,6 +74,7 @@ const MIME_BY_EXT: Record<string, string> = {
   pdf: 'application/pdf',
   docx: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
   xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  xls: 'application/vnd.ms-excel',
 };
 
 export function getFileExtension(relPath: string): string {
@@ -108,6 +109,9 @@ export function classifyFile(relPath: string): {
   if (extension === 'xlsx') {
     return { extension, kind: 'xlsx', isBinary: true, mimeType };
   }
+  if (extension === 'xls') {
+    return { extension, kind: 'xls', isBinary: true, mimeType };
+  }
   if (extension === 'swf') {
     return { extension, kind: 'swf', isBinary: true, mimeType };
   }
@@ -136,6 +140,23 @@ function validateDocumentMagicBytes(extension: string, buf: Buffer, relPath: str
     if (!isZipHeader) {
       throw new Error(`Le fichier ${relPath} n’est pas une archive ${extension.toUpperCase()} (OpenXML) valide.`);
     }
+    return;
+  }
+  if (extension === 'xls') {
+    // Legacy Excel 97-2003 OLE2 Compound Document signature (D0 CF 11 E0 A1 B1 1A E1)
+    const isOle2 =
+      buf.byteLength >= 8 &&
+      buf[0] === 0xd0 &&
+      buf[1] === 0xcf &&
+      buf[2] === 0x11 &&
+      buf[3] === 0xe0 &&
+      buf[4] === 0xa1 &&
+      buf[5] === 0xb1 &&
+      buf[6] === 0x1a &&
+      buf[7] === 0xe1;
+    if (!isOle2) {
+      throw new Error(`Le fichier ${relPath} n’est pas un fichier Excel .xls (OLE2) valide.`);
+    }
   }
 }
 
@@ -160,7 +181,7 @@ export function resolveSafeFilePath(baseDir: string, relPath: string): string {
   const normalized = normalizeRelativePath(relPath);
   if (!isValidFilename(normalized)) {
     throw new Error(
-      'Chemin de fichier invalide. Extensions acceptées : .html, .htm, .css, .js, .png, .jpg, .gif, .svg, .webp, .ico, .swf, .pdf, .docx, .xlsx.'
+      'Chemin de fichier invalide. Extensions acceptées : .html, .htm, .css, .js, .png, .jpg, .gif, .svg, .webp, .ico, .swf, .pdf, .docx, .xlsx, .xls.'
     );
   }
   const resolvedBase = path.resolve(baseDir);
@@ -629,7 +650,9 @@ th {
 export function buildGeneratedIndexHtml(files: WorkspaceFileSummary[]): string {
   const htmlPages = files.filter((f) => f.kind === 'html' && !f.isIndex);
   const cssFiles = files.filter((f) => f.kind === 'css');
-  const docFiles = files.filter((f) => f.kind === 'pdf' || f.kind === 'docx' || f.kind === 'xlsx');
+  const docFiles = files.filter(
+    (f) => f.kind === 'pdf' || f.kind === 'docx' || f.kind === 'xlsx' || f.kind === 'xls'
+  );
   const mediaFiles = files.filter((f) => f.kind === 'image' || f.kind === 'swf');
 
   const navLinks = htmlPages
@@ -806,8 +829,9 @@ export function listCurrentFiles(): WorkspaceFileSummary[] {
         pdf: 3,
         docx: 4,
         xlsx: 5,
-        image: 6,
-        swf: 7,
+        xls: 6,
+        image: 7,
+        swf: 8,
       };
       return order[a.kind] - order[b.kind];
     }

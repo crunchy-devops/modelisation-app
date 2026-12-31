@@ -917,6 +917,38 @@ export function MultiPaneBrowser({
   const mainCleanPath = stripHashAndQuery(liveMainPath);
   const mainDocumentKind = getDocumentViewerKind(mainCleanPath);
 
+  const addressSuggestions = useMemo(() => {
+    const query = addressInput.trim().toLowerCase();
+    const currentNormalized = liveMainPath.trim().toLowerCase();
+    const isFiltering = Boolean(query) && query !== currentNormalized;
+
+    const kindPriority = (kind: WorkspaceFileSummary['kind']): number => {
+      if (kind === 'pdf' || kind === 'docx' || kind === 'xlsx' || kind === 'xls') return 0;
+      if (kind === 'html') return 1;
+      if (kind === 'image') return 2;
+      if (kind === 'css' || kind === 'js') return 3;
+      return 4;
+    };
+
+    const matched = isFiltering
+      ? files.filter(
+          (f) =>
+            f.name.toLowerCase().includes(query) ||
+            f.extension.toLowerCase().includes(query) ||
+            (f.title && f.title.toLowerCase().includes(query))
+        )
+      : [...files].sort((a, b) => {
+          if (a.isIndex) return -1;
+          if (b.isIndex) return 1;
+          const pa = kindPriority(a.kind);
+          const pb = kindPriority(b.kind);
+          if (pa !== pb) return pa - pb;
+          return a.name.localeCompare(b.name);
+        });
+
+    return matched.slice(0, 200);
+  }, [files, addressInput, liveMainPath]);
+
   return (
     <div
       className={
@@ -1100,16 +1132,28 @@ export function MultiPaneBrowser({
             </span>
             <input
               type="text"
-              list="browser-html-suggestions"
+              list="browser-file-suggestions"
               value={addressInput}
-              onChange={(e) => setAddressInput(e.target.value)}
-              placeholder="index.html, content/..., ../images/... ou https://..."
-              aria-label="Adresse du fichier dans current"
+              onChange={(e) => {
+                const nextVal = e.target.value;
+                setAddressInput(nextVal);
+                // When user clicks/selects a suggestion from the datalist, navigate immediately
+                const nativeEvt = e.nativeEvent as Event & { inputType?: string };
+                if (!nativeEvt.inputType && fileSet.has(nextVal.trim())) {
+                  navigatePane(targetPaneForBar, nextVal.trim(), { pushHistory: true });
+                }
+              }}
+              placeholder="index.html, docs/rapport.pdf, .docx, .xlsx, .xls, images/... ou https://..."
+              aria-label="Adresse du fichier dans current (HTML, PDF, DOCX, XLSX, XLS, images et autres)"
               className="w-full bg-transparent px-2.5 py-1.5 font-mono text-xs text-slate-900 focus:outline-none"
             />
-            <datalist id="browser-html-suggestions">
-              {htmlFiles.slice(0, 120).map((f) => (
-                <option key={f.name} value={f.name} />
+            <datalist id="browser-file-suggestions">
+              {addressSuggestions.map((f) => (
+                <option
+                  key={f.name}
+                  value={f.name}
+                  label={`${f.extension.toUpperCase()}${f.title ? ` — ${f.title}` : ''}`}
+                />
               ))}
             </datalist>
           </div>

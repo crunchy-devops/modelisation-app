@@ -1165,7 +1165,7 @@ async function startServer(): Promise<void> {
       if (info.kind === 'pdf') {
         res.setHeader('Content-Disposition', `inline; filename="${safeDownloadName}"`);
         res.setHeader('Content-Security-Policy', "default-src 'self'; object-src 'self'; frame-ancestors 'self';");
-      } else if (info.kind === 'docx' || info.kind === 'xlsx') {
+      } else if (info.kind === 'docx' || info.kind === 'xlsx' || info.kind === 'xls') {
         res.setHeader('Content-Disposition', `attachment; filename="${safeDownloadName}"`);
         res.setHeader('Content-Security-Policy', "default-src 'none'; sandbox;");
       } else {

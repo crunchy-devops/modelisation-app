@@ -9,7 +9,7 @@ import {
   Search,
 } from 'lucide-react';
 
-export type SupportedDocumentKind = 'pdf' | 'docx' | 'xlsx';
+export type SupportedDocumentKind = 'pdf' | 'docx' | 'xlsx' | 'xls';
 
 interface DocumentViewerProps {
   relPath: string;
@@ -69,6 +69,7 @@ export function getDocumentViewerKind(relPath: string): SupportedDocumentKind | 
   if (clean.endsWith('.pdf')) return 'pdf';
   if (clean.endsWith('.docx')) return 'docx';
   if (clean.endsWith('.xlsx')) return 'xlsx';
+  if (clean.endsWith('.xls')) return 'xls';
   return null;
 }
 
@@ -274,7 +275,7 @@ export function DocumentViewer({
 
   const downloadName = useMemo(() => relPath.split('/').pop() || relPath, [relPath]);
 
-  const [loading, setLoading] = useState(kind !== 'pdf');
+  const [loading, setLoading] = useState(kind === 'docx' || kind === 'xlsx');
   const [error, setError] = useState<string | null>(null);
 
   // DOCX rendered React nodes
@@ -290,7 +291,7 @@ export function DocumentViewer({
   useEffect(() => {
     let cancelled = false;
 
-    if (kind === 'pdf') {
+    if (kind === 'pdf' || kind === 'xls') {
       setLoading(false);
       setError(null);
       return;
@@ -392,14 +393,16 @@ export function DocumentViewer({
       ? 'PDF · Lecteur natif navigateur'
       : kind === 'docx'
         ? 'Word (.docx) · Rendu intégré sécurisé'
-        : 'Excel (.xlsx) · Tableur intégré sécurisé';
+        : kind === 'xlsx'
+          ? 'Excel (.xlsx) · Tableur intégré sécurisé'
+          : 'Excel 97-2003 (.xls) · Téléchargement direct';
 
   return (
     <div className={`flex flex-col overflow-hidden bg-slate-50 ${className}`}>
       {/* Document Header Toolbar */}
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-white px-4 py-2.5">
         <div className="flex min-w-0 items-center gap-2.5">
-          {kind === 'xlsx' ? (
+          {kind === 'xlsx' || kind === 'xls' ? (
             <FileSpreadsheet className="h-4 w-4 shrink-0 text-emerald-700" />
           ) : (
             <FileText
@@ -438,7 +441,30 @@ export function DocumentViewer({
       </div>
 
       {/* Document Viewport */}
-      {kind === 'pdf' ? (
+      {kind === 'xls' ? (
+        <div className="flex flex-1 flex-col items-center justify-center gap-3 p-8 text-center">
+          <FileSpreadsheet className="h-9 w-9 text-emerald-700" />
+          <div className="max-w-md space-y-1.5">
+            <div className="text-sm font-semibold text-slate-900">
+              Classeur Excel ancien format (.xls)
+            </div>
+            <p className="text-xs text-slate-600">
+              Les navigateurs ne prennent pas en charge l’aperçu direct du format binaire{' '}
+              <code className="font-mono">.xls</code>. Téléchargez le fichier pour l’ouvrir dans
+              Excel ou LibreOffice, ou enregistrez-le en <code className="font-mono">.xlsx</code>{' '}
+              pour profiter de l’aperçu tableur intégré.
+            </p>
+          </div>
+          <a
+            href={previewUrl}
+            download={downloadName}
+            className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3.5 py-2 text-xs font-medium text-white hover:bg-slate-800"
+          >
+            <Download className="h-3.5 w-3.5" />
+            Télécharger {downloadName}
+          </a>
+        </div>
+      ) : kind === 'pdf' ? (
         <div className="flex min-h-0 flex-1 flex-col bg-slate-200/70">
           <iframe
             src={previewUrl}

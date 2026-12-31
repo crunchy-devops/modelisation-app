@@ -389,7 +389,8 @@ export default function App() {
         fileFilter === 'docs' &&
         file.kind !== 'pdf' &&
         file.kind !== 'docx' &&
-        file.kind !== 'xlsx'
+        file.kind !== 'xlsx' &&
+        file.kind !== 'xls'
       ) {
         return false;
       }
@@ -408,7 +409,10 @@ export default function App() {
   const htmlPages = useMemo(() => files.filter((f) => f.kind === 'html'), [files]);
   const cssCount = useMemo(() => files.filter((f) => f.kind === 'css').length, [files]);
   const docsCount = useMemo(
-    () => files.filter((f) => f.kind === 'pdf' || f.kind === 'docx' || f.kind === 'xlsx').length,
+    () =>
+      files.filter(
+        (f) => f.kind === 'pdf' || f.kind === 'docx' || f.kind === 'xlsx' || f.kind === 'xls'
+      ).length,
     [files]
   );
   const mediaCount = useMemo(
@@ -455,7 +459,11 @@ export default function App() {
   const handleSelectFile = async (file: WorkspaceFileSummary) => {
     setSelectedFile(file.name);
     setMobileSidebarOpen(false);
-    const isDocument = file.kind === 'pdf' || file.kind === 'docx' || file.kind === 'xlsx';
+    const isDocument =
+      file.kind === 'pdf' ||
+      file.kind === 'docx' ||
+      file.kind === 'xlsx' ||
+      file.kind === 'xls';
     if (file.kind === 'html' || isDocument) {
       setPreviewPage(file.name);
       setPreviewVersion(Date.now());
@@ -1499,7 +1507,9 @@ export default function App() {
                                                 ? 'Document Word (DOCX)'
                                                 : file.kind === 'xlsx'
                                                   ? 'Classeur Excel (XLSX)'
-                                                  : file.kind === 'swf'
+                                                  : file.kind === 'xls'
+                                                    ? 'Classeur Excel (.xls)'
+                                                    : file.kind === 'swf'
                                                     ? 'Animation Flash SWF'
                                                     : file.kind === 'image'
                                                       ? `Image ${file.extension.toUpperCase()}`
@@ -1586,7 +1596,9 @@ export default function App() {
                                                     ? 'Document Word (DOCX)'
                                                     : file.kind === 'xlsx'
                                                       ? 'Classeur Excel (XLSX)'
-                                                      : file.kind === 'swf'
+                                                      : file.kind === 'xls'
+                                                        ? 'Classeur Excel (.xls)'
+                                                        : file.kind === 'swf'
                                                         ? 'Animation Flash SWF'
                                                         : file.kind === 'image'
                                                           ? `Image ${file.extension.toUpperCase()}`
@@ -1727,7 +1739,8 @@ export default function App() {
                             selectedFile.endsWith('.html') ||
                             selectedFile.endsWith('.pdf') ||
                             selectedFile.endsWith('.docx') ||
-                            selectedFile.endsWith('.xlsx')
+                            selectedFile.endsWith('.xlsx') ||
+                            selectedFile.endsWith('.xls')
                           ) {
                             setPreviewPage(selectedFile);
                           }
@@ -1760,7 +1773,8 @@ export default function App() {
                   {selectedFileMeta?.isBinary ? (
                     selectedFileMeta.kind === 'pdf' ||
                     selectedFileMeta.kind === 'docx' ||
-                    selectedFileMeta.kind === 'xlsx' ? (
+                    selectedFileMeta.kind === 'xlsx' ||
+                    selectedFileMeta.kind === 'xls' ? (
                       <div className="h-[68vh] min-h-[480px]">
                         <DocumentViewer
                           relPath={selectedFile}

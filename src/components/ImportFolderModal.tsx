@@ -59,12 +59,13 @@ const ALLOWED_EXTENSIONS = new Set([
   'pdf',
   'docx',
   'xlsx',
+  'xls',
 ]);
 
 const TEXT_EXTENSIONS = new Set(['html', 'htm', 'css', 'js', 'svg']);
 const VALID_SEGMENT_RE = /^[a-zA-Z0-9_][a-zA-Z0-9._-]{0,179}$/;
 const VALID_FILE_SEGMENT_RE =
-  /^[a-zA-Z0-9_][a-zA-Z0-9._-]{0,179}\.(html|htm|css|js|png|jpg|jpeg|gif|svg|webp|ico|swf|pdf|docx|xlsx)$/i;
+  /^[a-zA-Z0-9_][a-zA-Z0-9._-]{0,179}\.(html|htm|css|js|png|jpg|jpeg|gif|svg|webp|ico|swf|pdf|docx|xlsx|xls)$/i;
 const MAX_PATH_DEPTH = 12;
 const MAX_IMPORT_FILES = 5000;
 const MAX_SINGLE_FILE_BYTES = 25 * 1024 * 1024;
@@ -78,6 +79,7 @@ function getKind(ext: string): WorkspaceFileKind {
   if (ext === 'pdf') return 'pdf';
   if (ext === 'docx') return 'docx';
   if (ext === 'xlsx') return 'xlsx';
+  if (ext === 'xls') return 'xls';
   if (ext === 'swf') return 'swf';
   return 'image';
 }
@@ -411,7 +413,7 @@ export function ImportFolderModal({
       if (f.kind === 'html') html += 1;
       else if (f.kind === 'css') css += 1;
       else if (f.kind === 'js') js += 1;
-      else if (f.kind === 'pdf' || f.kind === 'docx' || f.kind === 'xlsx') docs += 1;
+      else if (f.kind === 'pdf' || f.kind === 'docx' || f.kind === 'xlsx' || f.kind === 'xls') docs += 1;
       else if (f.kind === 'image') image += 1;
       else if (f.kind === 'swf') swf += 1;
       bytes += f.sizeBytes;
@@ -444,7 +446,7 @@ export function ImportFolderModal({
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (staged.length === 0) {
-      setError('Ajoutez au moins un fichier (.html, .css, .png, .swf, .pdf, .docx, .xlsx) avant d’importer.');
+      setError('Ajoutez au moins un fichier (.html, .css, .png, .swf, .pdf, .docx, .xlsx, .xls) avant d’importer.');
       return;
     }
     if (staged.length > MAX_IMPORT_FILES) {
@@ -528,7 +530,7 @@ export function ImportFolderModal({
             ref={filesInputRef}
             type="file"
             multiple
-            accept=".html,.htm,.css,.js,.png,.jpg,.jpeg,.gif,.svg,.webp,.ico,.swf,.pdf,.docx,.xlsx"
+            accept=".html,.htm,.css,.js,.png,.jpg,.jpeg,.gif,.svg,.webp,.ico,.swf,.pdf,.docx,.xlsx,.xls"
             className="hidden"
             onChange={(e) => {
               const list = Array.from(e.target.files || []);
@@ -593,7 +595,7 @@ export function ImportFolderModal({
               <div className="min-w-0">
                 <div className="text-xs font-semibold text-slate-900">Choisir des fichiers</div>
                 <div className="mt-0.5 text-[11px] text-slate-500">
-                  Ouvre le sélecteur de fichiers (.html, .css, .png, .swf, .pdf, .docx, .xlsx) à ajouter au lot.
+                  Ouvre le sélecteur de fichiers (.html, .css, .png, .swf, .pdf, .docx, .xlsx, .xls) à ajouter au lot.
                 </div>
               </div>
             </button>

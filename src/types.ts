@@ -1,4 +1,4 @@
-export type WorkspaceFileKind = 'html' | 'css' | 'image' | 'swf' | 'js' | 'pdf' | 'docx' | 'xlsx';
+export type WorkspaceFileKind = 'html' | 'css' | 'image' | 'swf' | 'js' | 'pdf' | 'docx' | 'xlsx' | 'xls';
 export type UserRole = 'admin' | 'member';
 
 export interface WorkspaceFileSummary {
